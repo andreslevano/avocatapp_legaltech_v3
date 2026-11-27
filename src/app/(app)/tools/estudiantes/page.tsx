@@ -153,7 +153,7 @@ function EstudiantesContent() {
 
   // Handle payment=success redirect
   useEffect(() => {
-    if (searchParams.get('payment') === 'success') {
+    if (searchParams?.get('payment') === 'success') {
       setShowSuccess(true);
       setCart([]);
       window.history.replaceState({}, '', '/tools/estudiantes');

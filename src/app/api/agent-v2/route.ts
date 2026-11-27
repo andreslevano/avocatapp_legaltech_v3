@@ -223,7 +223,7 @@ async function executeTool(
             .findNearest(
               'embedding',
               FieldValue.vector(queryVector),
-              { limit: 10, distanceMeasure: 'COSINE', distanceResultField: 'score' },
+              { limit: 10, distanceMeasure: 'COSINE', distanceResultField: 'score' } as { limit: number; distanceMeasure: 'COSINE' } /* distanceResultField: supported by Firestore, missing in the SDK types */,
             );
 
           const snap = await vectorQuery.get();
@@ -282,7 +282,7 @@ async function executeTool(
             .findNearest(
               'embedding',
               FieldValue.vector(queryVector),
-              { limit: 20, distanceMeasure: 'COSINE', distanceResultField: 'similarity' },
+              { limit: 20, distanceMeasure: 'COSINE', distanceResultField: 'similarity' } as { limit: number; distanceMeasure: 'COSINE' } /* distanceResultField: supported by Firestore, missing in the SDK types */,
             );
 
           const snap = await vectorQuery.get();

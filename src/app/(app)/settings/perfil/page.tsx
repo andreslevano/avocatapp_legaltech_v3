@@ -87,7 +87,7 @@ function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
 export default function ProfilePage() {
   const { user, userDoc } = useAppAuth();
 
-  const ud = userDoc as Record<string, unknown>;
+  const ud = userDoc as unknown as Record<string, unknown>;
   const [form, setForm] = useState({
     displayName:              userDoc.displayName || user.displayName || '',
     phone:                    (ud.phone       as string) || '',

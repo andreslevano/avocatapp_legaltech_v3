@@ -167,7 +167,7 @@ async function extractRefDocText(file: File): Promise<string> {
     let text = '';
     for (let i = 1; i <= pdf.numPages; i++) {
       const page = await pdf.getPage(i);
-      text += (await page.getTextContent()).items.map((it: { str: string }) => it.str).join(' ') + '\n';
+      text += (await page.getTextContent()).items.map(it => ('str' in it ? it.str : '')).join(' ') + '\n';
     }
     return text;
   }

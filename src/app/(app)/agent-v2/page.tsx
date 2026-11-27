@@ -11,7 +11,7 @@ import Link from 'next/link';
 function AgentV2Content() {
   const { user, userDoc } = useAppAuth();
   const searchParams = useSearchParams();
-  const caseId = searchParams.get('caseId') ?? undefined;
+  const caseId = searchParams?.get('caseId') ?? undefined;
 
   return (
     <div className="flex flex-col h-full">

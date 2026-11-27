@@ -1,0 +1,5 @@
+# Local Finder/iCloud copies ("… 2.tsx") and disabled trees are not part of the app.
+**/* 2.*
+**/* 2/**
+src/app/api.disabled/**
+src/pages.disabled/**

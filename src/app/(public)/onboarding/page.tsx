@@ -13,7 +13,7 @@ function OnboardingContent() {
   const [loading, setLoading]         = useState(true);
   const router                        = useRouter();
   const searchParams                  = useSearchParams();
-  const isChangingPlan                = searchParams.get('mode') === 'change';
+  const isChangingPlan                = searchParams?.get('mode') === 'change';
 
   useEffect(() => {
     if (!auth) { router.push('/login'); return; }

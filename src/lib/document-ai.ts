@@ -142,7 +142,7 @@ export async function processInvoiceWithDocumentAI(
     });
 
     const doc = result.document;
-    const mapped = mapDocumentToResult(doc);
+    const mapped = mapDocumentToResult(doc as { entities?: DocEntity[] } | null | undefined);
     if (mapped && excelStructure === "asesoria-pozuelo") {
       return mapToPozueloFields(mapped);
     }

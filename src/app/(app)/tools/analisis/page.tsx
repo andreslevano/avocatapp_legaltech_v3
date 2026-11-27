@@ -100,7 +100,7 @@ function AnalisisPageContent() {
   const { user, userDoc } = useAppAuth();
   const brand = useDocBranding();
   const searchParams = useSearchParams();
-  const docId = searchParams.get('docId');
+  const docId = searchParams?.get('docId') ?? null;
 
   // Source selection
   const [selectedFile, setSelectedFile]   = useState<File | null>(null);
