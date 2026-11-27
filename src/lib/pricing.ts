@@ -263,6 +263,50 @@ export const CREDIT_COSTS: CreditCost[] = [
 ];
 export const creditCost = (id: CreditCost['id']) => CREDIT_COSTS.find(c => c.id === id)!.credits;
 
+// ── Credit engine (Empresa epic, phase 1 — src/lib/credits) ─────────────────
+
+/**
+ * What every billable action costs (D8 + docs/empresa/PLAN.md §2 / C5). The engine charges these ids;
+ * the public table above (CREDIT_COSTS) shows the D8 subset. Cost 0 = recorded, never charged.
+ */
+export const CREDIT_ACTIONS = {
+  consulta: 1,               // agent message (agent-v2)
+  'consulta-documento': 2,   // top-up when an agent answer is saved as a legal document (1 + 2 = documento) — C4
+  documento: 3,              // any generated document: escritos, NDA (AI and MOBIFORWORK), services contract, reclamación
+  analisis: 5,               // analyse / review an uploaded document (up to 30 pages)
+  extraccion: 5,             // OCR / data extraction — "per the analysis rule" (D8)
+  investigacion: 5,          // deep research (soon)
+  'caso-desde-documentos': 5,  // case intake from documents          // confirm with partners (C5)
+  'contrato-analisis': 5,      // "Analizar como contrato"            // confirm with partners (C5)
+  'revision-legal': 5,         // legal-change check, per NDA         // confirm with partners (C5)
+  'email-busqueda': 1,         // email assistant search              // confirm with partners (C5)
+  'email-resumen': 5,          // email assistant digest (≤ 25 emails) // confirm with partners (C5)
+  'email-respuesta': 3,        // email assistant reply draft          // confirm with partners (C5)
+  'email-analisis': 5,         // single-email analysis (Gmail)        // confirm with partners (C5)
+  'solicitud-datos': 0,        // client data request (D8)
+  'negociacion-ronda': 0,      // negotiation rounds and agreed version (D8)
+  'firma-cupo': 0,             // signature within the allowance / own DocuSign (D8)
+} as const;
+export type CreditActionId = keyof typeof CREDIT_ACTIONS;
+export const isCreditAction = (v: unknown): v is CreditActionId => typeof v === 'string' && v in CREDIT_ACTIONS;
+export const actionCost = (id: CreditActionId): number => CREDIT_ACTIONS[id];
+
+/** D1 — renewal, rollover and expiry. */
+export const CREDIT_RULES = {
+  /** Unused plan credits roll over at most this many months. */
+  rolloverMonths: 1,
+  /** Plan + rolled-over credits never exceed this × the monthly allowance. */
+  rolloverCapMultiplier: 2,
+  /** Pack and welcome credits expire this many months after purchase / grant. */
+  packValidityMonths: 12,
+  welcomeValidityMonths: 12,
+  /** Refunded credits whose bucket already expired come back as a grant valid this many days. */
+  refundGraceDays: 30,
+} as const;
+
+/** D7 — Abogado fair use: warn at 80 %, allow 20 % overage, then a pack or an upgrade. */
+export const FAIR_USE = { warnAt: 0.8, overage: 0.2 } as const;
+
 /** "≈ 600 consultas o 200 documentos". */
 export function creditEquivalents(credits: number) {
   return { consultas: Math.floor(credits / creditCost('consulta')), documentos: Math.floor(credits / creditCost('documento')) };
@@ -493,7 +537,7 @@ export const PROFILES: Profile[] = [
     included: ['600 créditos al mes (uso justo)', 'Agente IA con el contexto de cada caso', 'Casos, clientes, plazos y panel', 'NDA, contratos y escritos en Word y PDF', '5 envíos a firma al mes (Firma Avocat)', 'Usar tu cuenta DocuSign (piloto)'],
     notIncluded: ['Varios usuarios (pasa a Empresa)', 'Externos sin coste (Empresa)'],
     faqs: [
-      { q: '¿Qué es el uso justo?', a: 'Los 600 créditos cubren el trabajo diario de un abogado. Si un mes necesitas más, puedes comprar packs o pasar a Empresa.' },
+      { q: '¿Qué es el uso justo?', a: 'Los 600 créditos cubren el trabajo diario de un abogado. Te avisamos al llegar al 80 % y puedes pasarte hasta un 20 % ese mes sin coste. A partir de ahí, compra un pack o pasa a Empresa. Nunca cortamos una acción que ya ha empezado.' },
       { q: '¿Cómo funciona la prueba?', a: `Tienes ${TRIAL_DAYS} días gratis. Puedes cancelar antes de que termine y no se te cobra nada.` },
     ],
   },
@@ -520,7 +564,8 @@ export function pricingFaqs(country: CountryCode): { q: string; a: string }[] {
     { q: '¿Cómo funciona la facturación anual?', a: 'Pagas 10 mensualidades y tienes 12 meses: 2 meses gratis en todos los planes.' },
     { q: '¿Qué es un crédito?', a: 'La unidad con la que pagas lo que haces en Avocat: una consulta cuesta 1 crédito, generar un documento 3 y analizar uno subido 5.' },
     // TODO(pricing): do unused monthly credits roll over? Until decided, say they renew each month.
-    { q: '¿Los créditos caducan?', a: 'Los créditos del plan se renuevan cada mes. Los créditos de packs y de bienvenida se mantienen mientras tengas cuenta.' },
+    { q: '¿Los créditos caducan?', a: 'Los créditos del plan se renuevan cada mes. Los que no uses pasan al mes siguiente, solo un mes y hasta el doble de tu cuota mensual. Los créditos de packs y de bienvenida caducan a los 12 meses de la compra o de la bienvenida.' },
+    { q: '¿En qué orden se gastan los créditos?', a: 'Primero los del mes en curso de tu plan, después los que pasaron del mes anterior, luego los de bienvenida y por último los de packs, empezando por los más antiguos.' },
     { q: '¿Qué pasa si me quedo sin créditos?', a: `Puedes comprar un pack de ${PACK_CREDITS} créditos en cualquier momento o pasar a un plan superior.` },
     { q: '¿Puedo comprar créditos sin suscripción?', a: `Sí. El pack de ${PACK_CREDITS} créditos está disponible con o sin plan.` },
     { q: '¿Puedo cambiar de plan o cancelar?', a: 'Sí, cuando quieras. El cambio se aplica en el siguiente periodo de facturación; si cancelas, conservas el acceso hasta el final del periodo pagado.' },
