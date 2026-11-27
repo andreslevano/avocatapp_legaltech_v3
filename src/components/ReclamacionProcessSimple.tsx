@@ -348,9 +348,11 @@ export default function ReclamacionProcessSimple({ userId, userEmail }: Reclamac
         }))
       );
 
+      const idToken = await user?.getIdToken();
+      if (!idToken) throw new Error('Debes iniciar sesión para continuar.');
       const caseResponse = await fetch('/api/reclamacion-cantidades', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
         body: JSON.stringify({
           uid: userId,
           caseId: reclId,

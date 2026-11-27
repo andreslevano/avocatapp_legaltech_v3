@@ -3,6 +3,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { db } from '@/lib/firebase-admin';
 import { ReclamacionCantidadesRequestSchema } from '@/lib/validate-reclamacion-cantidades';
 import { pdfText } from '@/lib/pdf-text';
+import { requireCaller } from '@/lib/data-requests/server';
 
 interface DocumentPayload {
   name: string;
@@ -24,6 +25,10 @@ async function extractText(doc: DocumentPayload): Promise<string> {
 }
 
 export async function POST(req: NextRequest) {
+  // The caller must be signed in and can only write their own reclamación (the uid in the body was
+  // trusted before — anyone could write into any account).
+  const caller = await requireCaller(req);
+  if (caller instanceof NextResponse) return caller;
   try {
     const { uid, caseId, formData, documents } = (await req.json()) as {
       uid?: string;
@@ -34,6 +39,12 @@ export async function POST(req: NextRequest) {
 
     if (!uid || !caseId) {
       return NextResponse.json({ success: false, error: 'Missing uid or caseId' }, { status: 400 });
+    }
+    if (uid !== caller.uid) {
+      return NextResponse.json({ success: false, error: 'Forbidden' }, { status: 403 });
+    }
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(caseId)) {
+      return NextResponse.json({ success: false, error: 'Invalid caseId' }, { status: 400 });
     }
 
     const parsed = ReclamacionCantidadesRequestSchema.safeParse(formData);
