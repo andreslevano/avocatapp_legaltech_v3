@@ -88,6 +88,19 @@ service cloud.firestore {
       allow read: if request.auth != null && request.auth.uid == userId;
     }
 
+    // Credit engine (src/lib/credits, docs/empresa/PLAN.md §4). Server-only writes (Admin SDK).
+    // A personal account is credit_accounts/u_{uid}; organisation accounts (o_{orgId}) arrive in
+    // phase 3 and stay denied until then.
+    match /credit_accounts/{subjectId} {
+      allow read: if request.auth != null && subjectId == 'u_' + request.auth.uid;
+      match /buckets/{bucketId} {
+        allow read: if request.auth != null && subjectId == 'u_' + request.auth.uid;
+      }
+    }
+    match /credit_ledger/{entryId} {
+      allow read: if request.auth != null && resource.data.subjectId == 'u_' + request.auth.uid;
+    }
+
     // users/{userId}/reclamaciones_cantidades: owner can read; writes are Admin-SDK-only
     // (created by /api/reclamacion-cantidades server route before Stripe checkout).
     match /users/{userId}/reclamaciones_cantidades/{caseId} {
