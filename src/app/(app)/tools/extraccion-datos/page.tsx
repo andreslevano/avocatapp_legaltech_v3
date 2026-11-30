@@ -5,7 +5,7 @@ import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
-import { consumirCredito } from '@/lib/creditos';
+import { creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
 import { getUserDocuments, type DocumentRecord } from '@/lib/storage-client';
 import { saveAnalysisDocument } from '@/lib/agent-export';
 import { useDocBranding } from '@/hooks/useDocBranding';
@@ -162,15 +162,12 @@ export default function ExtraccionDatosPage() {
     if (!files.length) return setError('Añade al menos un documento.');
     setError(''); setResults([]); setExtracting(true); setSaved(false);
 
-    const credit = await consumirCredito(await user.getIdToken(), 'Extracción de datos');
-    if (!credit.ok) {
-      setError('Créditos insuficientes.');
-      setExtracting(false);
-      return;
-    }
+    // Credits: /api/agent charges extracción per document (5) before the model runs; the legacy
+    // Particular credit is charged once per batch (creditBatch), as before.
+    const batch = newActionKey();
 
     const extracted: ExtractionResult[] = [];
-    for (const file of files) {
+    for (const [i, file] of files.entries()) {
       setProcessing(`Extrayendo texto de ${file.name}...`);
       let text = '';
       try { text = await extractFileText(file); }
@@ -186,9 +183,13 @@ ${text.slice(0, 12000)}`;
       try {
         const res = await fetch('/api/agent', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
-          body: JSON.stringify({ message: prompt, history: [], userPlan: userDoc.plan, caseContext: null }),
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}`, ...creditHeaders(`${batch}_${i}`) },
+          body: JSON.stringify({ message: prompt, history: [], userPlan: userDoc.plan, caseContext: null, tool: 'extraccion', creditBatch: batch }),
         });
+        if (await handleOutOfCredits(res)) {
+          setError(extracted.length ? 'Te has quedado sin créditos: se han extraído solo los primeros documentos.' : 'No te quedan créditos suficientes para extraer datos.');
+          break;
+        }
         const reader = res.body?.getReader();
         const decoder = new TextDecoder();
         let acc = '';

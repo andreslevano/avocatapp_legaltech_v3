@@ -3,6 +3,7 @@
 // Client side of the NDA legal check (F2 step 2).
 
 import type { User } from 'firebase/auth';
+import { handleOutOfCredits } from '@/lib/credits/client';
 import { doc, getDoc } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import type { CheckFinding, CheckVerdict } from './check';
@@ -24,6 +25,7 @@ export async function runCheck(user: User, contractId: string): Promise<NdaCheck
     headers: { Authorization: `Bearer ${await user.getIdToken()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ contractId }),
   });
+  await handleOutOfCredits(res);
   const data = await res.json().catch(() => ({})) as { check?: NdaCheckResult; error?: string };
   if (!res.ok || !data.check) throw new Error(data.error ?? 'No se pudo revisar el NDA.');
   return data.check;

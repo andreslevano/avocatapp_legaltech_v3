@@ -30,6 +30,8 @@ export interface ChargeOptions {
   headers?: Record<string, string>;
   /** Explicit idempotency key (else the Idempotency-Key header, else a random one). */
   key?: string;
+  /** Legacy key when one legacy credit covers several engine charges (a batch of files). */
+  legacyKey?: string;
 }
 
 export function insufficientResponse(balance: number | null, cost: number | null, headers?: Record<string, string>) {
@@ -52,7 +54,7 @@ export async function chargeForRequest(
 
   if (opts.legacy && mode !== 'enforce') {
     try {
-      const l = await legacyCharge(caller.uid, key, String(meta.tool ?? meta.route));
+      const l = await legacyCharge(caller.uid, opts.legacyKey ?? key, String(meta.tool ?? meta.route));
       if (!l.ok) return insufficientResponse(0, 1, opts.headers);
       if (l.charged) legacyLog = l.logId;
     } catch (e) {

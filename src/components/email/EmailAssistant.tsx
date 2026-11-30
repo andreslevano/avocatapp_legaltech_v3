@@ -8,6 +8,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import type { User } from 'firebase/auth';
+import { handleOutOfCredits } from '@/lib/credits/client';
 import {
   AlertTriangle, CalendarClock, Check, Copy, FileText, Link2, ListChecks, Mail, Paperclip, Search, Sparkles, UserPlus,
 } from 'lucide-react';
@@ -82,6 +83,7 @@ export default function EmailAssistant({ user, plan, provider, account, cases, o
     try {
       const res = await fetch('/api/email/assist/search', { method: 'POST', headers: await auth(),
         body: JSON.stringify({ provider, purpose, keywords, from: fromEmail, dateFrom, dateTo }) });
+      await handleOutOfCredits(res);
       const data = await res.json() as { threads?: Thread[]; plan?: SearchPlan; usedPlan?: boolean; error?: string; code?: string };
       if (!res.ok) { await onApiError(data.code, data.error ?? 'Error al buscar emails.'); return; }
       const ts = data.threads ?? [];
@@ -121,6 +123,7 @@ export default function EmailAssistant({ user, plan, provider, account, cases, o
       const attachments = Object.values(pickedAtts).filter(a => picked.has(a.messageId));
       const res = await fetch(longUrl('/api/email/assist/digest'), { method: 'POST', headers: await auth(),
         body: JSON.stringify({ provider, purpose, ids: [...picked], attachments }) });
+      await handleOutOfCredits(res);
       const data = await res.json() as DigestResponse & { error?: string; code?: string };
       if (!res.ok) { await onApiError(data.code, data.error ?? 'No se pudo analizar la selección.'); return; }
       setResult(data);
@@ -511,6 +514,7 @@ function ReplyDraft({ provider, user, ids, summary, setError }: { provider: Emai
     try {
       const res = await fetch(longUrl('/api/email/assist/reply'), { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
         body: JSON.stringify({ provider, ids, instructions, summary }) });
+      if (await handleOutOfCredits(res)) { setError('No te quedan créditos suficientes para redactar la respuesta.'); return; }
       const data = await res.json() as { draft?: string; subject?: string; error?: string };
       if (!res.ok || !data.draft) throw new Error(data.error);
       setDraft({ draft: data.draft, subject: data.subject ?? '' });

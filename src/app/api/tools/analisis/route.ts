@@ -1,4 +1,5 @@
 import { requirePaidCaller } from '@/lib/billing/server';
+import { chargeForRequest, isChargeResponse, type Charge } from '@/lib/credits/route';
 import OpenAI from 'openai';
 import { NextRequest, NextResponse } from 'next/server';
 
@@ -20,9 +21,15 @@ export async function POST(req: NextRequest) {
   const caller = await requirePaidCaller(req);
   if (caller instanceof Response) return caller;
 
+  let charged: Charge | null = null;
   try {
     const { text, fileName } = await req.json() as { text: string; fileName?: string };
     if (!text?.trim()) return NextResponse.json({ error: 'No se proporcionó texto' }, { status: 400 });
+
+    // Credits: análisis (5), refunded if the model fails. Legacy Particular credit as before.
+    const charge = await chargeForRequest(req, caller, 'analisis', { route: '/api/tools/analisis', tool: 'analisis' }, { legacy: true });
+    if (isChargeResponse(charge)) return charge;
+    charged = charge;
 
     const completion = await openai.chat.completions.create({
       model: 'gpt-4o',
@@ -40,6 +47,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ result });
   } catch (err) {
     console.error('[api/tools/analisis]', err);
+    await charged?.refund('analysis failed');
     return NextResponse.json({ error: 'Error al analizar el documento' }, { status: 500 });
   }
 }

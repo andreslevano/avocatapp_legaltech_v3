@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { contractErrorResponse, requireContractsUser } from '@/lib/contracts/route-helpers';
 import { extractContractForDocument } from '@/lib/contracts/server';
+import { chargeForRequest, isChargeResponse } from '@/lib/credits/route';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -12,9 +13,13 @@ export async function POST(req: NextRequest) {
   if (caller instanceof NextResponse) return caller;
   const b = await req.json().catch(() => null) as { documentId?: unknown } | null;
   if (typeof b?.documentId !== 'string') return NextResponse.json({ error: 'Falta el documento.', code: 'invalid_input' }, { status: 400 });
+  // Credits: contract analysis (5), refunded if the extraction fails.
+  const charge = await chargeForRequest(req, caller, 'contrato-analisis', { route: '/api/contracts/extract', tool: 'contract-extract', docId: b.documentId });
+  if (isChargeResponse(charge)) return charge;
   try {
     return NextResponse.json({ contract: await extractContractForDocument(caller.uid, b.documentId) });
   } catch (err) {
+    await charge.refund('contract extraction failed');
     return contractErrorResponse(err);
   }
 }

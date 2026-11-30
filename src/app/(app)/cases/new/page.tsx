@@ -15,6 +15,7 @@ import type { OcrPdfProgress } from '@/lib/ocr-pdf-client';
 import { CalendarDays, Check, FileText, Hourglass, ListChecks, Paperclip, Search, Sparkle, TriangleAlert, X } from 'lucide-react';
 import { escritoByValue } from '@/lib/escritos-catalog';
 import type { NextStep } from '@/lib/cases/next-steps';
+import { handleOutOfCredits } from '@/lib/credits/client';
 
 // ── Constants ──────────────────────────────────────────────────────
 
@@ -395,6 +396,7 @@ export default function NewCasePage() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
         body:    JSON.stringify({ documents: extracted }),
       });
+      await handleOutOfCredits(res);
       const data = await res.json();
       if (!res.ok) throw new Error(data.error ?? 'Error desconocido');
 

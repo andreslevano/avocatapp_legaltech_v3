@@ -49,7 +49,8 @@ async function consumeQuota(uid: string) {
   });
 }
 
-export async function runNdaCheck(uid: string, contractId: string): Promise<NdaCheck> {
+/** `beforeAi` runs only when the model will be called (credits are charged there, not for "no rules"). */
+export async function runNdaCheck(uid: string, contractId: string, hooks: { beforeAi?: () => Promise<void> } = {}): Promise<NdaCheck> {
   const c = await loadOwnedContract(uid, contractId);
   if (!c.confirmedByUser) throw new LegalError('Confirma primero los datos del contrato.', 'unconfirmed', 409);
   const docSnap = await db().collection('documents').doc(c.documentId).get();
@@ -67,6 +68,7 @@ export async function runNdaCheck(uid: string, contractId: string): Promise<NdaC
   let model: string | null = null;
   if (rules.length) {
     await consumeQuota(uid);
+    await hooks.beforeAi?.();
     const text = await documentText(docSnap.data()!);
     const apiKey = process.env.OPENAI_API_KEY;
     if (!apiKey) throw new LegalError('La revisión no está disponible ahora mismo.', 'ai_unavailable', 503);

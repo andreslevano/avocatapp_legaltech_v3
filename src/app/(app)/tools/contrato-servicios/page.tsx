@@ -27,6 +27,7 @@ import { madridToday } from '@/lib/contracts/dates';
 import { clientToColaborador } from '@/lib/data-requests/core';
 import { linkRequestDocument, readRequestParams } from '@/lib/data-requests/client';
 import type { Currency } from '@/lib/org-templates/spanish-numbers';
+import { consumeInBrowser, newActionKey } from '@/lib/credits/client';
 
 const INPUT = 'w-full bg-bg border border-border rounded-lg px-3 py-2.5 text-small font-sans text-text  focus:border-accent-border';
 const LABEL = 'block text-label font-sans font-semibold uppercase tracking-widest text-text-muted mb-1.5';
@@ -195,6 +196,8 @@ export default function ServicesContractPage() {
     setError(''); setNotice(''); setSavedDocId(null); setResumeSign(false);
     setGenerating(true);
     try {
+      // Credits: a generated document (3), charged before rendering (D8).
+      if (!(await consumeInBrowser(user, 'documento', newActionKey(), { tool: 'contrato-servicios' }))) return;
       const md = renderMfwServices(input);
       setResult(md);
       setDocTitle(title);

@@ -6,7 +6,7 @@ import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
-import { consumirCredito } from '@/lib/creditos';
+import { creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
 import { getUserDocuments, getDocumentById, type DocumentRecord } from '@/lib/storage-client';
 import { saveAnalysisDocument } from '@/lib/agent-export';
 import { useDocBranding } from '@/hooks/useDocBranding';
@@ -220,17 +220,16 @@ function AnalisisPageContent() {
     setSavedDocId('');
     setAssignedCase(null);
     try {
-      const idToken = await user.getIdToken();
-      const credit  = await consumirCredito(idToken, 'Análisis de documentos');
-      if (!credit.ok) {
-        setAnalyzeError('Créditos insuficientes. Recarga tu saldo desde la página de Herramientas.');
-        return;
-      }
+      // Credits: charged by /api/tools/analisis (análisis) before the model runs.
       const res  = await fetch('/api/tools/analisis', {
         method:  'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}`, ...creditHeaders(newActionKey()) },
         body:    JSON.stringify({ text: extractedText, fileName: selectedName }),
       });
+      if (await handleOutOfCredits(res)) {
+        setAnalyzeError('No te quedan créditos suficientes para analizar este documento.');
+        return;
+      }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setResult(data.result);

@@ -13,7 +13,7 @@ import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { saveAnalysisDocument, downloadAsWord, downloadAsPdf } from '@/lib/agent-export';
 import { useDocBranding } from '@/hooks/useDocBranding';
-import { consumirCredito } from '@/lib/creditos';
+import { creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
 import SignAndSendButton from '@/components/signatures/SignAndSendButton';
 import { getUserDocuments, type DocumentRecord } from '@/lib/storage-client';
 import { orgNdaTemplateFor } from '@/lib/org-templates';
@@ -320,14 +320,8 @@ export default function GeneracionPage() {
     setSavedDocId(null);
     setStep('result');
 
-    const idToken = await user.getIdToken();
-    const credit  = await consumirCredito(idToken, 'Generación de escritos');
-    if (!credit.ok) {
-      setError('Créditos insuficientes. Recarga tu saldo desde la página de Herramientas.');
-      setGenerating(false);
-      setStep('form');
-      return;
-    }
+    // Credits are charged by /api/agent (documento) before the model runs; refunded if it fails.
+    const creditKey = newActionKey();
 
     const prompt = buildPrompt(docLabel, selectedType.area, parties, facts, keyDates, jurisdiction, specificFields, selectedType.value, refDocText);
 
@@ -335,9 +329,15 @@ export default function GeneracionPage() {
     try {
       const res = await fetch('/api/agent', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
-        body: JSON.stringify({ message: prompt, history: [], userPlan: userDoc.plan, caseContext: null }),
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}`, ...creditHeaders(creditKey) },
+        body: JSON.stringify({ message: prompt, history: [], userPlan: userDoc.plan, caseContext: null, tool: 'generacion' }),
       });
+      if (await handleOutOfCredits(res)) {
+        setError('No te quedan créditos suficientes para generar este documento.');
+        setStep('form');
+        return;
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const reader  = res.body?.getReader();
       const decoder = new TextDecoder();
       if (reader) {

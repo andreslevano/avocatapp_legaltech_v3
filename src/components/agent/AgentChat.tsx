@@ -12,6 +12,7 @@ import { saveDocumentToStorage, type DocumentRecord } from '@/lib/storage-client
 import { canUseDocusign } from '@/lib/docusign/config';
 import SignDocumentSheet from '@/components/signatures/SignDocumentSheet';
 import { FileText, X } from 'lucide-react';
+import { consumeInBrowser, creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
 import { sourcesFromToolResult } from './CitationBlock';
 
 interface AgentChatProps {
@@ -170,6 +171,8 @@ export default function AgentChat({ user, userDoc, caseContext, caseDocuments = 
       const ac = new AbortController();
       abortRef.current = ac;
       let accumulated = '';
+      // Credits: agent-v2 charges one consulta per message (refunded when no answer is written).
+      const creditKey = newActionKey();
       try {
         const idToken = await user.getIdToken();
 
@@ -184,6 +187,7 @@ export default function AgentChat({ user, userDoc, caseContext, caseDocuments = 
           headers: {
             'Content-Type': 'application/json',
             'Authorization': `Bearer ${idToken}`,
+            ...creditHeaders(creditKey),
           },
           body: JSON.stringify({
             message: fullMessage,
@@ -193,6 +197,9 @@ export default function AgentChat({ user, userDoc, caseContext, caseDocuments = 
           }),
         });
 
+        if (await handleOutOfCredits(res)) {
+          throw Object.assign(new Error('insufficient_credits'), { userMessage: 'No te quedan créditos suficientes para esta consulta. No se ha cobrado nada.' });
+        }
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
         const reader = res.body?.getReader();
@@ -273,6 +280,9 @@ export default function AgentChat({ user, userDoc, caseContext, caseDocuments = 
               pdfBlob: pdfBlobResult?.blob ?? undefined,
             });
             showDocSavedToast(record.name, record.downloadUrl, record);
+            // Credits: an answer saved as a legal document costs a documento (1 already + 2). Best
+            // effort, never blocks: the answer is already written (C4).
+            consumeInBrowser(user, 'consulta-documento', `${creditKey}_doc`, { tool: 'agent', docId: record.id }).catch(() => {});
             // Trigger vector embedding with the text we already have (fire-and-forget)
             user.getIdToken().then(token =>
               fetch('/api/documents/embed', {

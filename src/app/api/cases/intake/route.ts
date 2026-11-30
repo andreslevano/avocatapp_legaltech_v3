@@ -1,4 +1,5 @@
 import { requirePaidCaller } from '@/lib/billing/server';
+import { chargeForRequest, isChargeResponse, type Charge } from '@/lib/credits/route';
 import { NextRequest, NextResponse } from 'next/server';
 import OpenAI from 'openai';
 import { ALL_DOC_TYPES } from '@/lib/escritos-catalog';
@@ -47,6 +48,7 @@ export async function POST(req: NextRequest) {
   if (caller instanceof Response) return caller;
 
   const startTime = Date.now();
+  let charged: Charge | null = null;
   try {
     const body = await req.json() as { documents: IncomingDocument[] };
     const { documents } = body;
@@ -54,6 +56,11 @@ export async function POST(req: NextRequest) {
     if (!documents?.length) {
       return NextResponse.json({ error: 'No se recibieron documentos' }, { status: 400 });
     }
+
+    // Credits: case from documents (5), refunded if the model fails.
+    const charge = await chargeForRequest(req, caller, 'caso-desde-documentos', { route: '/api/cases/intake', tool: 'intake' });
+    if (isChargeResponse(charge)) return charge;
+    charged = charge;
 
     console.log(`[intake] ${documents.length} doc(s): ${documents.map(d => `${d.name}[${d.strategy}]`).join(', ')}`);
 
@@ -97,6 +104,7 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     console.error(`[intake] error: ${msg}`);
+    await charged?.refund('intake failed');
     return NextResponse.json({ error: 'Error al analizar los documentos.' }, { status: 500 });
   }
 }

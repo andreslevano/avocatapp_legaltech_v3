@@ -7,6 +7,7 @@ import { buildSystemPrompt } from '@/lib/agent-prompts';
 import { generateEmbedding } from '@/lib/vertex-embeddings';
 import { pdfText } from '@/lib/pdf-text';
 import { paymentGate } from '@/lib/billing/server';
+import { chargeForRequest, isChargeResponse } from '@/lib/credits/route';
 import { orgNdaTemplateFor } from '@/lib/org-templates';
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
@@ -16,7 +17,7 @@ import { orgNdaTemplateFor } from '@/lib/org-templates';
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization, Idempotency-Key',
 };
 
 export async function OPTIONS() {
@@ -433,6 +434,11 @@ export async function POST(req: NextRequest) {
     return new Response('Missing message', { status: 400, headers: CORS_HEADERS });
   }
 
+  // Credits: one consulta (1) per message, before the model runs; refunded when no answer is written
+  // (model failure, or the user stopped it before any text). docs/empresa/PLAN.md §2 #1.
+  const charge = await chargeForRequest(req, { uid, email: callerEmail }, 'consulta', { route: '/api/agent-v2', tool: 'agent', caseId: caseId ?? null }, { headers: CORS_HEADERS });
+  if (isChargeResponse(charge)) return charge;
+
   // Extract text from any binary docs sent from the client (PDF/DOCX)
   let fullMessage = message?.trim() ?? '';
   if (documents?.length) {
@@ -701,6 +707,7 @@ REGLA DE ORGANIZACIÓN — MOBIFORWORK S.L.: esta organización tiene un Acuerdo
           if (!recovered && !aborted) emit({ type: 'error', code: 'ai_unavailable', message: AI_UNAVAILABLE });
         }
       } finally {
+        if (!fullText.trim()) await charge.refund(aborted ? 'stopped before any answer' : 'no answer');
         try { controller.close(); } catch { /* client already gone */ }
       }
     },

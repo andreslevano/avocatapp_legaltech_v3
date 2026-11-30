@@ -5,6 +5,7 @@ import type { User } from 'firebase/auth';
 import type { UserDoc } from '@/lib/auth';
 import AgentMessage, { type Message } from './AgentMessage';
 import ToolCallBadge from './ToolCallBadge';
+import { creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
 
 interface AgentV2ChatProps {
   user: User;
@@ -55,10 +56,12 @@ export default function AgentV2Chat({ user, userDoc, caseId }: AgentV2ChatProps)
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,
+          ...creditHeaders(newActionKey()),
         },
         body: JSON.stringify({ message: text, caseId, convId }),
       });
 
+      if (await handleOutOfCredits(res)) throw new Error('No te quedan créditos suficientes para esta consulta.');
       if (!res.ok || !res.body) {
         throw new Error(`HTTP ${res.status}`);
       }

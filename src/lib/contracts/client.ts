@@ -6,6 +6,7 @@
 import type { User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, orderBy, query, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { handleOutOfCredits } from '@/lib/credits/client';
 import type { Contract, ContractEdit, DateKind } from './types';
 import type { AlertSeverity } from './alerts';
 import type { NdaFormInput } from './extract';
@@ -20,6 +21,7 @@ async function call<T>(user: User, path: string, body: unknown, method = 'POST')
     headers: { Authorization: `Bearer ${await user.getIdToken()}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  await handleOutOfCredits(res);
   const data = await res.json().catch(() => ({})) as T & { error?: string; code?: string };
   if (!res.ok) throw new ContractClientError(data.error ?? 'Error inesperado', data.code ?? 'error');
   return data;

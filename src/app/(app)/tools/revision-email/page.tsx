@@ -14,6 +14,7 @@ import type { EmailStatus } from '@/lib/email/server';
 import type { EmailAnalysisResult } from '@/app/api/gmail/analyze/route';
 import { Mail, Plus, X } from 'lucide-react';
 import EmailAssistant from '@/components/email/EmailAssistant';
+import { handleOutOfCredits } from '@/lib/credits/client';
 
 function analysisToMarkdown(a: EmailAnalysisResult, subject: string, from: string, date: string): string {
   const lines: string[] = [
@@ -183,6 +184,7 @@ function GmailTab({ user, userDoc }: { user: ReturnType<typeof useAppAuth>['user
           attachments: selected.attachments.map(a => a.name),
         }),
       });
+      await handleOutOfCredits(res);
       const data = await res.json() as { result?: EmailAnalysisResult; error?: string };
       if (data.error) throw new Error(data.error);
       setAnalysis(data.result!);
@@ -532,6 +534,7 @@ function ManualTab({ user }: { user: ReturnType<typeof useAppAuth>['user'] }) {
           body: emailText,
         }),
       });
+      await handleOutOfCredits(res);
       const data = await res.json() as { result?: EmailAnalysisResult; error?: string };
       if (data.error) throw new Error(data.error);
       setResult(data.result!);

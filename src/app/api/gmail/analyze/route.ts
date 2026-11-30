@@ -1,4 +1,5 @@
 import { requirePaidCaller } from '@/lib/billing/server';
+import { chargeForRequest, isChargeResponse } from '@/lib/credits/route';
 import { NextRequest, NextResponse } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
 
@@ -62,6 +63,10 @@ ${attachments.length ? `Adjuntos: ${attachments.join(', ')}` : ''}
 Cuerpo:
 ${body.slice(0, 6000)}`;
 
+  // Credits: single-email analysis (5), refunded if the model fails.
+  const charge = await chargeForRequest(req, caller, 'email-analisis', { route: '/api/gmail/analyze', tool: 'revision-email' });
+  if (isChargeResponse(charge)) return charge;
+
   try {
     const response = await anthropic.messages.create({
       model: 'claude-haiku-4-5-20251001',
@@ -78,6 +83,7 @@ ${body.slice(0, 6000)}`;
     const result: EmailAnalysisResult = JSON.parse(clean);
     return NextResponse.json({ result });
   } catch (err) {
+    await charge.refund('analysis failed');
     return NextResponse.json({ error: (err as Error).message }, { status: 500 });
   }
 }

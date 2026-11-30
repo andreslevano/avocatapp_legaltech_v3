@@ -4,6 +4,7 @@ import { NextRequest } from 'next/server';
 import type { UserPlan } from '@/lib/auth';
 import { buildSystemPrompt } from '@/lib/agent-prompts';
 import { pdfText } from '@/lib/pdf-text';
+import { chargeForRequest, isChargeResponse, type Charge } from '@/lib/credits/route';
 
 const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
 
@@ -47,9 +48,14 @@ export async function POST(req: NextRequest) {
   const caller = await requirePaidCaller(req);
   if (caller instanceof Response) return caller;
 
+  let charged: Charge | null = null;
   try {
-    const { message, attachments, documents, caseContext, history, userPlan } =
+    const { message, attachments, documents, caseContext, history, userPlan, tool, creditBatch } =
       (await req.json()) as {
+        /** Which tool is calling (credits): generación → documento, extracción → extraccion. */
+        tool?: 'generacion' | 'extraccion';
+        /** Extracción: one id per batch of files (the legacy Particular credit is charged once per batch). */
+        creditBatch?: string;
         message: string;
         attachments?: FilePayload[];   // images → vision
         documents?: FilePayload[];    // PDF/DOCX/XLSX → text extraction
@@ -61,6 +67,16 @@ export async function POST(req: NextRequest) {
     if (!message?.trim() && !attachments?.length && !documents?.length) {
       return new Response('Missing message', { status: 400 });
     }
+
+    // Credits (docs/empresa/PLAN.md §2 #2): charged before the model call, refunded if it fails.
+    const action = tool === 'generacion' ? 'documento' : tool === 'extraccion' ? 'extraccion' : 'consulta';
+    const batch = typeof creditBatch === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(creditBatch) ? creditBatch : undefined;
+    const charge = await chargeForRequest(req, caller, action, { route: '/api/agent', tool: tool ?? 'agent' }, {
+      legacy: tool === 'generacion' || tool === 'extraccion',
+      legacyKey: batch ? `batch_${batch}` : undefined,
+    });
+    if (isChargeResponse(charge)) return charge;
+    charged = charge;
 
     const systemPrompt = buildSystemPrompt(userPlan ?? 'Autoservicio', caseContext);
 
@@ -104,13 +120,20 @@ export async function POST(req: NextRequest) {
     });
 
     const encoder = new TextEncoder();
+    let wrote = false;
     const readable = new ReadableStream({
       async start(controller) {
-        for await (const chunk of stream) {
-          const text = chunk.choices[0]?.delta?.content ?? '';
-          if (text) controller.enqueue(encoder.encode(text));
+        try {
+          for await (const chunk of stream) {
+            const text = chunk.choices[0]?.delta?.content ?? '';
+            if (text) { wrote = true; controller.enqueue(encoder.encode(text)); }
+          }
+          if (!wrote) await charge.refund('empty answer');
+          controller.close();
+        } catch (e) {
+          if (!wrote) await charge.refund('model stream failed');
+          controller.error(e);
         }
-        controller.close();
       },
     });
 
@@ -119,6 +142,7 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error('[api/agent]', err);
+    await charged?.refund('agent failed');
     return new Response('Internal server error', { status: 500 });
   }
 }

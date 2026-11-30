@@ -1,4 +1,5 @@
 import { requirePaidCaller } from '@/lib/billing/server';
+import { chargeForRequest, isChargeResponse } from '@/lib/credits/route';
 import { NextRequest } from 'next/server';
 import Anthropic from '@anthropic-ai/sdk';
 
@@ -213,6 +214,10 @@ export async function POST(req: NextRequest) {
   const body = (await req.json()) as NdaBody;
   if (!body.objeto?.trim()) return new Response('Missing objeto', { status: 400 });
 
+  // Credits: documento (3) before the stream starts; refunded if it fails before "done".
+  const charge = await chargeForRequest(req, caller, 'documento', { route: '/api/tools/nda', tool: 'nda' });
+  if (isChargeResponse(charge)) return charge;
+
   const lang = body.language === 'en' ? 'en' : 'es';
   const encoder = new TextEncoder();
 
@@ -247,6 +252,7 @@ export async function POST(req: NextRequest) {
 
         emit({ type: 'done' });
       } catch (err) {
+        await charge.refund('nda generation failed');
         emit({ type: 'error', message: (err as Error).message });
       } finally {
         controller.close();

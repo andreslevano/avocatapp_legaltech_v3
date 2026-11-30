@@ -27,6 +27,7 @@ import { ndaDocFor } from '@/lib/data-requests/catalog';
 import { linkRequestDocument, readRequestParams } from '@/lib/data-requests/client';
 import { stashDraft } from '@/lib/negotiations/client';
 import { Handshake } from 'lucide-react';
+import { consumeInBrowser, creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
 
 type Tipo = 'unilateral' | 'bilateral';
 type Lang = 'es' | 'en';
@@ -261,7 +262,7 @@ export default function NdaPage() {
 
       const res = await fetch('/api/tools/nda', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}`, ...creditHeaders(newActionKey()) },
         body: JSON.stringify({
           tipo, divulgante: stripEmail(divulgante), receptora: stripEmail(receptora), objeto, duracion, jurisdiccion,
           ciudadJurisdiccion: ciudadJurisdiccion || undefined,
@@ -274,6 +275,7 @@ export default function NdaPage() {
         }),
       });
 
+      if (await handleOutOfCredits(res)) throw new Error('No te quedan créditos suficientes para generar el NDA.');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
 
       const reader = res.body?.getReader();
@@ -322,6 +324,8 @@ export default function NdaPage() {
     setDocTitle(ndaTitle);
     setGenerating(true);
     try {
+      // Credits: a generated document (3), charged before rendering (D8).
+      if (!(await consumeInBrowser(user, 'documento', newActionKey(), { tool: 'nda-mfw' }))) return;
       const md = renderMfwNda({ receptor: r, productos: objeto });
       setResult(md);
       await saveGenerated(md);
@@ -345,6 +349,8 @@ export default function NdaPage() {
     setError(''); setNotice('');
     setDraftBusy(true);
     try {
+      // Credits: the negotiation draft is a generated document (3); rounds and the agreed version are free (D8).
+      if (!(await consumeInBrowser(user, 'documento', newActionKey(), { tool: 'nda-mfw-borrador' }))) { setDraftBusy(false); return; }
       const md = renderMfwNda({ receptor: r, productos: objeto });
       const name = `BORRADOR_NDA_MOBIFORWORK_${r.tipo === 'sociedad' ? r.razonSocial : r.nombre}`.replace(/\s+/g, '_').slice(0, 60);
       const docMeta: DocMeta = { authorName: MFW_NDA_TEMPLATE.company, authorNif: `CIF ${MFW_NDA_TEMPLATE.cif}` };
