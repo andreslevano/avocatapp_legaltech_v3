@@ -6,6 +6,7 @@ import { checkRateLimit } from '@/lib/ratelimit';
 import { emailConfigured, sendEmail, type EmailAttachment } from '@/lib/email';
 import { manualSignedEmail, parseManualSend } from '@/lib/signatures/manual';
 import { negotiationAllowsSignature, signatureTitleFromName } from '@/lib/signatures/eligibility';
+import { ownsRecord, resolveSpace } from '@/lib/orgs/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,7 +40,8 @@ export async function POST(req: NextRequest) {
   const [orig, signed, owner] = await Promise.all([
     docs.doc(documentId).get(), docs.doc(signedDocumentId).get(), db().collection('users').doc(caller.uid).get(),
   ]);
-  if (!orig.exists || orig.get('userId') !== caller.uid || !signed.exists || signed.get('userId') !== caller.uid) {
+  const space = await resolveSpace(caller.uid);   // personal or the active Empresa
+  if (!orig.exists || !ownsRecord(space, orig.data(), 'write') || !signed.exists || !ownsRecord(space, signed.data(), 'write')) {
     return NextResponse.json({ error: 'Documento no encontrado.' }, { status: 404 });
   }
   if (!negotiationAllowsSignature(orig.get('negotiation'))) {

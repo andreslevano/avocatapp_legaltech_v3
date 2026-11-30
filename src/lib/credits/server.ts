@@ -481,10 +481,10 @@ export class SignatureQuotaError extends Error {
  * One Firma Avocat send (D3): the period's allowance, then a signature pack. Own DocuSign and manual
  * signing never call this. Shadow: counted, never blocks. Returns a ledger id for refundSignature().
  */
-export async function consumeSignatureSend(actor: Actor, key: string, meta: ChargeMeta): Promise<{ ledgerId: string | null; source: string; wouldBlock: boolean }> {
+export async function consumeSignatureSend(actor: Actor, key: string, meta: ChargeMeta, subjectIn?: Subject): Promise<{ ledgerId: string | null; source: string; wouldBlock: boolean }> {
   const mode = creditsMode();
   if (mode === 'off') return { ledgerId: null, source: 'off', wouldBlock: false };
-  const subject: Subject = { kind: 'user', uid: actor.uid };
+  const subject: Subject = subjectIn ?? { kind: 'user', uid: actor.uid };
   const sid = subjectIdOf(subject);
   const ledgerId = ledgerIdFor(sid, `sig:${key}`);
   const ledgerRef = ledger().doc(ledgerId);
@@ -506,7 +506,7 @@ export async function consumeSignatureSend(actor: Actor, key: string, meta: Char
     }
     const enforced = mode === 'enforce' && !l.exempt;
     tx.set(ledgerRef, {
-      subjectId: sid, subject, actorUid: actor.uid, space: 'personal', action: 'firma-cupo', cost: 0, delta: 0,
+      subjectId: sid, subject, actorUid: actor.uid, space: subject.kind === 'user' ? 'personal' : subject.orgId, action: 'firma-cupo', cost: 0, delta: 0,
       sigSource: d.source, packId: d.packId ?? null, wouldBlock: d.wouldBlock, enforced, mode, status: enforced ? 'charged' : 'shadow',
       plan: (l.user.plan as string | undefined) ?? null, planId: roll.account.planId, idempotencyKey: key, meta, createdAt: FieldValue.serverTimestamp(),
     });

@@ -71,7 +71,12 @@ async function scanContracts(today: string, uid?: string): Promise<ScanResult> {
 
   for (const d of snap.docs) {
     let c = { id: d.id, ...(d.data() as Omit<Contract, 'id'>) } as Contract;
-    const user = await loadUser(c.userId, users);
+    // Empresa contracts (userId = 'org:{orgId}'): the alert goes to the member who created it, tagged with
+    // the org so it shows in that space's bell. (Before createdBy existed: skip — nobody to address.)
+    const orgId = (d.get('orgId') as string | undefined) ?? null;
+    const recipient = orgId ? (d.get('createdBy') as string | undefined) ?? null : c.userId;
+    if (!recipient) continue;
+    const user = await loadUser(recipient, users);
     if (!user.enabled) continue;
 
     const docSnap = await db().collection('documents').doc(c.documentId).get();
@@ -104,7 +109,7 @@ async function scanContracts(today: string, uid?: string): Promise<ScanResult> {
           if ((await tx.get(marker)).exists) throw new Error('exists');
           tx.create(marker, { userId: c.userId, contractId: c.id, kind: a.kind, threshold: a.threshold, dueDate: a.dueDate, notificationId: notif.id, createdAt: nowIso() });
           tx.create(notif, {
-            userId: c.userId, type: 'contract_expiry', contractId: c.id, documentId: c.documentId,
+            userId: recipient, ...(orgId ? { orgId } : {}), type: 'contract_expiry', contractId: c.id, documentId: c.documentId,
             kind: a.kind, threshold: a.threshold, dueDate: a.dueDate, severity: a.severity,
             title: text.title, body: text.body,
             readAt: null, emailed: false, createdAt: nowIso(),

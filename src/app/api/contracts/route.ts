@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { contractErrorResponse, requireContractsUser } from '@/lib/contracts/route-helpers';
 import { createContractFromNda } from '@/lib/contracts/server';
 import type { NdaFormInput } from '@/lib/contracts/extract';
+import { resolveSpace } from '@/lib/orgs/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +16,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Datos del NDA incompletos.', code: 'invalid_input' }, { status: 400 });
   }
   try {
-    const contract = await createContractFromNda(caller.uid, {
+    const contract = await createContractFromNda((await resolveSpace(caller.uid)).ownerKey, {
       documentId: b.documentId,
       title: String(b.title ?? 'NDA'),
       tipo: b.tipo === 'bilateral' ? 'bilateral' : 'unilateral',

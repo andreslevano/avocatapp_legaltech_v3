@@ -12,6 +12,7 @@ import {
 } from './extract';
 import type { Contract, ContractEdit, Lifecycle } from './types';
 import { pdfText } from '@/lib/pdf-text';
+import { orgIdFromKey } from '@/lib/orgs/core';
 
 export class ContractError extends Error {
   constructor(message: string, public code: string, public status: number) { super(message); }
@@ -63,7 +64,15 @@ async function save(id: string | null, data: NewContract): Promise<Contract> {
   const at = now();
   const today = madridToday();
   const lifecycle = (lifecycleFor(data.lifecycle, data.dates, today) ?? data.lifecycle) as Lifecycle;
-  const full = { ...data, lifecycle, updatedAt: at, ...(id ? {} : { createdAt: at }) };
+  // Empresa (owner key 'org:{orgId}'): the contract belongs to the org, follows its document's
+  // assignees (scope 'assigned') and its creator gets the expiry alerts.
+  let org: Record<string, unknown> = {};
+  const orgId = orgIdFromKey(data.userId);
+  if (orgId && !id) {
+    const d = data.documentId ? (await db().collection('documents').doc(data.documentId).get()).data() ?? {} : {};
+    org = { orgId, createdBy: (d.createdBy as string | undefined) ?? null, assignees: (d.assignees as string[] | undefined) ?? [] };
+  }
+  const full = { ...data, ...org, lifecycle, updatedAt: at, ...(id ? {} : { createdAt: at }) };
   await ref.set(full, { merge: true });
   const c = { id: ref.id, ...(await ref.get()).data() } as Contract;
   await syncDocument(c);

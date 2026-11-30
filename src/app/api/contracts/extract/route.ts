@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { contractErrorResponse, requireContractsUser } from '@/lib/contracts/route-helpers';
 import { extractContractForDocument } from '@/lib/contracts/server';
 import { chargeForRequest, isChargeResponse } from '@/lib/credits/route';
+import { resolveSpace } from '@/lib/orgs/server';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 120;
@@ -17,7 +18,7 @@ export async function POST(req: NextRequest) {
   const charge = await chargeForRequest(req, caller, 'contrato-analisis', { route: '/api/contracts/extract', tool: 'contract-extract', docId: b.documentId });
   if (isChargeResponse(charge)) return charge;
   try {
-    return NextResponse.json({ contract: await extractContractForDocument(caller.uid, b.documentId) });
+    return NextResponse.json({ contract: await extractContractForDocument((await resolveSpace(caller.uid)).ownerKey, b.documentId) });
   } catch (err) {
     await charge.refund('contract extraction failed');
     return contractErrorResponse(err);

@@ -58,7 +58,7 @@ export async function sendSignerInvites(requestId: string, opts: { reminder?: bo
     return free;
   });
 
-  const owner = await ownerName(r.userId);
+  const owner = await ownerName(r.createdBy ?? r.userId);
   const sent: string[] = [];
   for (const c of claimed) {
     try {
@@ -108,7 +108,7 @@ export async function resolveInvite(token: string): Promise<InviteState & { requ
   const c = r.recipients.find(x => recipientKey(x) === key);
   // A corrected email or a replaced signer invalidates links sent to the old address.
   if (!c || c.email.toLowerCase() !== String(inv.get('email'))) return { state: 'invalid' };
-  const owner = await ownerName(r.userId);
+  const owner = await ownerName(r.createdBy ?? r.userId);
   const title = r.subject.replace(/^Firma solicitada:\s*/i, '') || 'Documento';
   const base = { ownerName: owner.name, title };
   if (c.status === 'completed' || r.status === 'completed') return { state: 'signed', ...base };

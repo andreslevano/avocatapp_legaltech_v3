@@ -14,6 +14,7 @@ import { DEFAULT_BASELINE, type BaselineItem } from './baseline';
 import { applicableRules, CHECK_JSON_SCHEMA, CHECK_SYSTEM_PROMPT, checkUserMessage, MAX_CHECKS_PER_DAY, parseCheck, type CheckFinding, type CheckVerdict } from './check';
 import { LegalError } from './server';
 import type { LegalChange } from './types';
+import { resolveSpace } from '@/lib/orgs/server';
 
 const MODEL = 'gpt-4o';
 const nowIso = () => new Date().toISOString();
@@ -51,7 +52,9 @@ async function consumeQuota(uid: string) {
 
 /** `beforeAi` runs only when the model will be called (credits are charged there, not for "no rules"). */
 export async function runNdaCheck(uid: string, contractId: string, hooks: { beforeAi?: () => Promise<void> } = {}): Promise<NdaCheck> {
-  const c = await loadOwnedContract(uid, contractId);
+  // The contract belongs to the active space (uid or 'org:{orgId}'); the daily quota is the person's.
+  const space = await resolveSpace(uid);
+  const c = await loadOwnedContract(space.ownerKey, contractId);
   if (!c.confirmedByUser) throw new LegalError('Confirma primero los datos del contrato.', 'unconfirmed', 409);
   const docSnap = await db().collection('documents').doc(c.documentId).get();
   if (!docSnap.exists) throw new LegalError('El documento ya no existe.', 'not_found', 404);
@@ -88,7 +91,7 @@ export async function runNdaCheck(uid: string, contractId: string, hooks: { befo
 
   const ref = db().collection('nda_checks').doc();
   const check: Omit<NdaCheck, 'id'> = {
-    userId: uid, contractId: c.id, documentId: c.documentId, title: c.title, ranAt: nowIso(), model,
+    userId: space.ownerKey, ...(space.org ? { orgId: space.org.id, createdBy: uid } : {}), contractId: c.id, documentId: c.documentId, title: c.title, ranAt: nowIso(), model,
     ruleIds: rules.map(x => x.id), verdict, findings,
     unvalidatedBaseline: rules.some(x => x.kind === 'baseline' && !x.validatedByLawyer),
   };

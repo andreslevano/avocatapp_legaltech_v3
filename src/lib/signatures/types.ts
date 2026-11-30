@@ -71,7 +71,11 @@ export function signatureEventLabel(e: SignatureEvent): string {
 
 export interface SignatureRequest {
   id: string;
+  /** Owner key: uid, or 'org:{orgId}' (Empresa). The person who sent it is createdBy (org) or userId. */
   userId: string;
+  orgId?: string;
+  createdBy?: string;
+  assignees?: string[];
   documentId: string;
   caseId: string | null;
   clientId: string | null;

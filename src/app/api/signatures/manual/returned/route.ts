@@ -4,6 +4,7 @@ import { db } from '@/lib/firebase-admin';
 import { requireCaller } from '@/lib/data-requests/server';
 import { startContractOnSigning } from '@/lib/contracts/server';
 import { signatureTitleFromName } from '@/lib/signatures/eligibility';
+import { ownsRecord, resolveSpace } from '@/lib/orgs/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +25,8 @@ export async function POST(req: NextRequest) {
 
   const docs = db().collection('documents');
   const [orig, up] = await Promise.all([docs.doc(documentId).get(), docs.doc(uploadedId).get()]);
-  if (!orig.exists || orig.get('userId') !== caller.uid || !up.exists || up.get('userId') !== caller.uid) {
+  const space = await resolveSpace(caller.uid);   // personal or the active Empresa
+  if (!orig.exists || !ownsRecord(space, orig.data(), 'write') || !up.exists || !ownsRecord(space, up.data(), 'write')) {
     return NextResponse.json({ error: 'Documento no encontrado.' }, { status: 404 });
   }
   if (!orig.get('manualSignature')) return NextResponse.json({ error: 'Este documento no se envió para firma manuscrita.' }, { status: 409 });
@@ -49,12 +51,12 @@ export async function POST(req: NextRequest) {
       updatedAt: FieldValue.serverTimestamp(),
     }),
   ]);
-  await startContractOnSigning(caller.uid, documentId, signedAt).catch(err => console.warn('[manual-returned] contract', (err as Error).message));
+  await startContractOnSigning(space.ownerKey, documentId, signedAt).catch(err => console.warn('[manual-returned] contract', (err as Error).message));
 
   let clientName: string | null = null;
   if (clientId) {
     const c = await db().collection('clients').doc(clientId).get();
-    if (c.exists && c.get('userId') === caller.uid) clientName = String(c.get('name') ?? '') || null;
+    if (c.exists && c.get('userId') === space.ownerKey) clientName = String(c.get('name') ?? '') || null;
   }
   return NextResponse.json({ ok: true, documentId: uploadedId, name, clientId, clientName, caseId, folderId, signedAt });
 }

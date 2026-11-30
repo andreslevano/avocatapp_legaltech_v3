@@ -11,10 +11,12 @@ export function signedFileName(originalName: string, signedAt: Date): string {
 
 /** Next to the original (same Storage folder, so case documents stay under casos/{caseId}). */
 export function signedStoragePath(originalPath: string | undefined, uid: string, ts: number, fileName: string): string {
-  const prefix = `users/${uid}/`;
+  // `uid` is the owner key: personal files under users/{uid}/, Empresa files under orgs/{orgId}/.
+  const root = uid.startsWith('org:') ? `orgs/${uid.slice(4)}` : `users/${uid}`;
+  const prefix = `${root}/`;
   const dir = originalPath && originalPath.startsWith(prefix) && originalPath.includes('/', prefix.length)
     ? originalPath.slice(0, originalPath.lastIndexOf('/'))
-    : `users/${uid}/documents`;
+    : `${root}/documents`;
   return `${dir}/${ts}_${fileName}`;
 }
 

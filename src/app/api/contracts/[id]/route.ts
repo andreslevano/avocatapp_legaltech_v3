@@ -3,6 +3,7 @@ import { contractErrorResponse, requireContractsUser } from '@/lib/contracts/rou
 import { editContract } from '@/lib/contracts/server';
 import { validateContractEdit } from '@/lib/contracts/extract';
 import type { ContractEdit } from '@/lib/contracts/types';
+import { resolveSpace } from '@/lib/orgs/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,7 +16,7 @@ export async function PATCH(req: NextRequest, { params }: { params: { id: string
   const invalid = validateContractEdit(b?.edit ?? {});
   if (invalid) return NextResponse.json({ error: invalid, code: 'invalid_input' }, { status: 400 });
   try {
-    return NextResponse.json({ contract: await editContract(caller.uid, params.id, b?.edit ?? {}, b?.confirm === true) });
+    return NextResponse.json({ contract: await editContract((await resolveSpace(caller.uid)).ownerKey, params.id, b?.edit ?? {}, b?.confirm === true) });
   } catch (err) {
     return contractErrorResponse(err);
   }

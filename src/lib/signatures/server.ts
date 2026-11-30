@@ -28,6 +28,8 @@ import { auditTrailFileName, FILING_LEASE_MS, firebaseDownloadUrl, signedFileNam
 import { planRecipients, recipientKey } from './recipients';
 import { negotiationAllowsSignature } from './eligibility';
 import { startContractOnSigning } from '@/lib/contracts/server';
+import { ownsRecord, resolveSpace } from '@/lib/orgs/server';
+import { spaceFields } from '@/lib/orgs/core';
 
 const requests = () => db().collection('signature_requests');
 const documents = () => db().collection('documents');
@@ -45,9 +47,15 @@ async function ownerMeta(uid: string): Promise<DocMeta> {
   };
 }
 
-async function loadOwnedRequest(uid: string, requestId: string): Promise<SignatureRequest> {
-  const snap = await requests().doc(requestId).get();
-  if (!snap.exists || snap.get('userId') !== uid) throw fail('Solicitud de firma no encontrada.', 'not_found', 404);
+/** The person behind a request (Empresa requests: the member who sent it). */
+const personOf = (r: Pick<SignatureRequest, 'userId' | 'createdBy'>) => r.createdBy ?? r.userId;
+/** Providers act for a person (their DocuSign account, embedded signer id): never the org key. */
+const forProvider = (r: SignatureRequest): SignatureRequest => ({ ...r, userId: personOf(r) });
+
+/** A request of the caller's active space (personal or Empresa; scope and role checked). */
+async function loadOwnedRequest(uid: string, requestId: string, need: 'read' | 'write' = 'write'): Promise<SignatureRequest> {
+  const [snap, space] = await Promise.all([requests().doc(requestId).get(), resolveSpace(uid)]);
+  if (!snap.exists || !ownsRecord(space, snap.data(), need)) throw fail('Solicitud de firma no encontrada.', 'not_found', 404);
   return { id: snap.id, ...(snap.data() as Omit<SignatureRequest, 'id'>) };
 }
 
@@ -70,8 +78,8 @@ async function readSavedDoc(d: FirebaseFirestore.DocumentData): Promise<string> 
  */
 export async function startSignatureRequest(uid: string, input: CreateSignatureInput, embedOrigin?: string | null) {
   const docRef = documents().doc(input.documentId);
-  const docSnap = await docRef.get();
-  if (!docSnap.exists || docSnap.get('userId') !== uid) throw fail('Documento no encontrado.', 'not_found', 404);
+  const [docSnap, space] = await Promise.all([docRef.get(), resolveSpace(uid)]);
+  if (!docSnap.exists || !ownsRecord(space, docSnap.data(), 'write')) throw fail('Documento no encontrado.', 'not_found', 404);
   if (!negotiationAllowsSignature(docSnap.get('negotiation'))) {
     throw fail('Este documento es un borrador en negociación: firma la versión acordada.', 'negotiation_draft', 409);
   }
@@ -111,7 +119,9 @@ export async function startSignatureRequest(uid: string, input: CreateSignatureI
   let sigLedger: string | null = null;
   if (provider.id === 'yousign') {
     try {
-      sigLedger = (await consumeSignatureSend({ uid, email: owner.email }, `${input.documentId}_${Date.now()}`, { route: '/api/signatures', docId: input.documentId })).ledgerId;
+      // Empresa: the org's shared allowance (orgs/{id}.signatureAllowance), then its signature packs.
+      const subject = space.org ? { kind: 'org' as const, orgId: space.org.id, memberUid: uid } : undefined;
+      sigLedger = (await consumeSignatureSend({ uid, email: owner.email }, `${input.documentId}_${Date.now()}`, { route: '/api/signatures', docId: input.documentId }, subject)).ledgerId;
     } catch (e) {
       if (e instanceof SignatureQuotaError) throw fail(e.message, 'signature_quota', 402);
       console.error('[signatures] allowance check failed (allowed)', (e as Error).message);
@@ -129,7 +139,8 @@ export async function startSignatureRequest(uid: string, input: CreateSignatureI
   const at = now();
   const plan = planRecipients(signers.length, cc.length, signingOrder);
   const record: Omit<SignatureRequest, 'id'> = {
-    userId: uid,
+    ...spaceFields(space.space, uid),
+    ...(space.org ? { assignees: (docSnap.get('assignees') as string[] | undefined) ?? [] } : {}),
     documentId: input.documentId,
     caseId: (docSnap.get('caseId') as string | null) ?? null,
     clientId: (docSnap.get('clientId') as string | null) ?? null,
@@ -176,7 +187,7 @@ export async function startSignatureRequest(uid: string, input: CreateSignatureI
 export async function resumeOwnerSigning(uid: string, requestId: string, embedOrigin?: string | null) {
   const r = await loadOwnedRequest(uid, requestId);
   if (r.status !== 'pending_owner') throw fail('Ya no hay nada que firmar en esta solicitud.', 'not_pending', 409);
-  return providerFor(r.provider).ownerSigningSession(r, embedOrigin);
+  return providerFor(r.provider).ownerSigningSession(forProvider(r), embedOrigin);
 }
 
 const docPatch = (status: SignatureStatus, unlock: boolean) =>
@@ -260,7 +271,9 @@ export async function fileSignedDocument(requestId: string): Promise<string | nu
   if (!r) return null;
 
   try {
-    const { signedPdf: pdf, auditTrails } = await providerFor(r.provider).downloadSigned(r);
+    const { signedPdf: pdf, auditTrails } = await providerFor(r.provider).downloadSigned(forProvider(r));
+    // Filed in the same space as the request (Empresa copies carry orgId / creator / assignees).
+    const orgFields = r.orgId ? { orgId: r.orgId, createdBy: personOf(r), assignees: r.assignees ?? [] } : {};
 
     const original = (await documents().doc(r.documentId).get()).data() ?? {};
     // Stamp with the moment the envelope completed (not the filing retry time).
@@ -280,7 +293,7 @@ export async function fileSignedDocument(requestId: string): Promise<string | nu
     const at = now();
     const batch = db().batch();
     batch.set(signedRef, {
-      userId: r.userId,
+      userId: r.userId, ...orgFields,
       caseId: (original.caseId as string | null) ?? r.caseId ?? null,
       clientId: (original.clientId as string | null) ?? r.clientId ?? null,
       folderId: (original.folderId as string | null) ?? null,
@@ -310,7 +323,7 @@ export async function fileSignedDocument(requestId: string): Promise<string | nu
       const aRef = documents().doc();
       auditIds.push(aRef.id);
       batch.set(aRef, {
-        userId: r.userId,
+        userId: r.userId, ...orgFields,
         caseId: (original.caseId as string | null) ?? r.caseId ?? null,
         clientId: (original.clientId as string | null) ?? r.clientId ?? null,
         folderId: (original.folderId as string | null) ?? null,
@@ -348,7 +361,7 @@ export async function fileSignedDocument(requestId: string): Promise<string | nu
  * call per envelope per 15 min; inside the window it answers from Firestore.
  */
 export async function refreshSignatureRequest(uid: string, requestId: string) {
-  const r = await loadOwnedRequest(uid, requestId);
+  const r = await loadOwnedRequest(uid, requestId, 'read');
   const needsFiling = r.status === 'completed' && !r.signedDocumentId;
   if (!isActiveStatus(r.status) && !needsFiling) return { status: r.status, nextRefreshAt: null, throttled: false };
 
@@ -366,7 +379,7 @@ export async function refreshSignatureRequest(uid: string, requestId: string) {
     await fileSignedDocument(r.id);
     return { status: r.status, nextRefreshAt: new Date(Date.now() + REFRESH_WINDOW_MS).toISOString(), throttled: false };
   }
-  const summary = await providerFor(r.provider).fetchStatus(r);
+  const summary = await providerFor(r.provider).fetchStatus(forProvider(r));
   const status = (await applySummary(r.id, summary)) ?? r.status;
   if (status === 'completed') await fileSignedDocument(r.id);
   return { status, nextRefreshAt: new Date(Date.now() + REFRESH_WINDOW_MS).toISOString(), throttled: false };
@@ -395,7 +408,7 @@ export async function remindCounterparty(uid: string, requestId: string) {
   if (Date.now() - last < REMIND_WINDOW_MS) {
     throw fail('Ya enviaste un recordatorio hace menos de una hora.', 'throttled', 429);
   }
-  await providerFor(r.provider).remind(r, pending);
+  await providerFor(r.provider).remind(forProvider(r), pending);
   const at = now();
   await requests().doc(r.id).update({
     lastRemindedAt: at,
@@ -423,7 +436,7 @@ export async function correctCounterpartyEmail(uid: string, requestId: string, e
       : 'Ese email ya está en esta solicitud.', 'invalid_email', 422);
   }
   const newName = (name ?? '').trim() || c.name;
-  const result = await providerFor(r.provider).updateSignerEmail(r, c, clean, newName);
+  const result = await providerFor(r.provider).updateSignerEmail(forProvider(r), c, clean, newName);
   if (result === 'recreate_required') {
     throw fail('Con Yousign no se puede cambiar el email de un firmante cuando el documento ya está en firma. Anula el envío y vuelve a enviarlo con el email correcto (tendrás que firmar de nuevo).', 'recreate_required', 409);
   }
@@ -438,7 +451,7 @@ export async function correctCounterpartyEmail(uid: string, requestId: string, e
 export async function voidSignatureRequest(uid: string, requestId: string) {
   const r = await loadOwnedRequest(uid, requestId);
   if (!isActiveStatus(r.status)) throw fail('Esta solicitud ya no está activa.', 'not_pending', 409);
-  await providerFor(r.provider).void(r, 'Anulado por el remitente desde Avocat');
+  await providerFor(r.provider).void(forProvider(r), 'Anulado por el remitente desde Avocat');
   await setStatus(r, 'voided', {}, 'voided', true);
   return { ok: true };
 }
@@ -468,7 +481,7 @@ export async function recordOwnerReturn(uid: string, requestId: string, event: s
     return { ...summary, status: 'sent' as const };
   }
   if (event === 'decline') {
-    await providerFor(r.provider).void(r, 'El remitente rechazó firmar').catch(err => {
+    await providerFor(r.provider).void(forProvider(r), 'El remitente rechazó firmar').catch(err => {
       console.warn('[signatures] void after decline failed:', (err as Error).message);
     });
     await setStatus(r, 'voided', {}, 'owner_declined', true);
@@ -511,7 +524,7 @@ export async function processYousignEvent(ev: YousignEvent): Promise<'applied' |
 /** Yousign: the signed PDF to every counterparty and CC recipient (the owner has it in Documentos). */
 async function emailSignedCopies(r: SignatureRequest, pdf: Buffer, fileName: string) {
   if (!emailConfigured() || pdf.length > 10 * 1024 * 1024) return;
-  const owner = await ownerName(r.userId);
+  const owner = await ownerName(personOf(r));
   const title = r.subject.replace(/^Firma solicitada:\s*/i, '') || 'Documento';
   const msg = ccCompletedEmail({ ownerName: owner.name, title, language: r.options?.language ?? 'es' });
   const to = r.recipients.filter(x => x.role !== 'owner').map(x => x.email);
