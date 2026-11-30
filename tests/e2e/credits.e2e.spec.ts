@@ -5,6 +5,7 @@ import { test, expect, type Page } from '@playwright/test';
 const VIEW = {
   mode: 'enforce', visible: true, packAvailable: false, balance: 98, monthly: 600, used: 502, warn: true, overageLeft: 120,
   periodEnd: Date.UTC(2026, 11, 1), bySource: { plan: 98, rollover: 0, welcome: 0, grant: 0, pack: 0 }, nextExpiry: null,
+  signatures: { allowance: 5, used: 5, packs: 0 }, signaturePackAvailable: true, country: 'ES',
 };
 
 async function open(page: Page, body: object, width = 1280) {
@@ -31,6 +32,7 @@ test('shown: cost on the button, 80 % banner, balance and usage in the profile p
   const bal = page.getByTestId('credit-balance');
   await expect(bal).toContainText('98 disponibles');
   await expect(bal).toContainText('Este mes: 502 créditos de 600');
+  await expect(bal).toContainText('Envíos a firma este mes: 5 de 5');
   await page.screenshot({ path: 'screenshots/credits-panel.png' });
 });
 
@@ -48,4 +50,14 @@ test('"sin créditos" sheet: explains, offers plans, closes with Esc; fits 375 p
   await page.screenshot({ path: 'screenshots/credits-sheet-375.png' });
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
+});
+
+test('signature allowance used up: the sheet offers the 5-send pack (not credits)', async ({ page }) => {
+  await open(page, VIEW, 375);
+  await page.getByRole('button', { name: 'Enviar a firma' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Has agotado tus envíos a firma' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Comprar 5 envíos · 14,90 €' })).toBeVisible();
+  await expect(dialog).toContainText('no gasta créditos');
+  await page.screenshot({ path: 'screenshots/credits-signatures-375.png' });
 });

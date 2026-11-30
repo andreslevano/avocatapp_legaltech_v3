@@ -24,8 +24,9 @@ export default function Page() {
     <AppAuthProvider user={user} userDoc={userDoc}>
       <div className="min-h-screen bg-bg" data-theme="dark">
         <FairUseBanner user={user} />
-        <div className="p-4 flex gap-3">
+        <div className="p-4 flex flex-wrap gap-3">
           <Button variant="accent" size="md" onClick={generate}>Generar documento<CostLabel action="documento" /></Button>
+          <Button variant="secondary" size="md" onClick={() => handleOutOfCredits(new Response(JSON.stringify({ code: 'signature_quota', error: 'Has agotado los envíos a firma de este mes.' }), { status: 402 }))}>Enviar a firma</Button>
           <button ref={ref} aria-label="Perfil" onClick={() => setRect(ref.current!.getBoundingClientRect())}
             className="fixed bottom-4 left-4 w-10 h-10 rounded-full border border-accent-border text-accent-text">A</button>
         </div>

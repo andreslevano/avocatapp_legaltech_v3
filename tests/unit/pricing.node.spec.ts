@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- lazy requires keep each test's imports local */
 // Precios v4 catalogue (src/lib/pricing.ts).
 import { test, expect } from '@playwright/test';
 import { readFileSync, readdirSync, statSync } from 'fs';
@@ -100,7 +101,7 @@ test('no public string still advertises the old prices', () => {
     if (statSync(p).isDirectory()) walk(p); else if (/\.(tsx?|json)$/.test(f)) files.push(p);
   });
   ['app/(public)', 'components/landing', 'components/auth', 'components/pricing', 'components/layout', 'lib/pricing.ts', 'lib/plans.ts']
-    .map(x => join(root, x)).forEach(p => { try { statSync(p).isDirectory() ? walk(p) : files.push(p); } catch { /* not created yet */ } });
+    .map(x => join(root, x)).forEach(p => { try { if (statSync(p).isDirectory()) walk(p); else files.push(p); } catch { /* not created yet */ } });
   const bad = /10\s?€\s?\/\s?escrito|3\s?€\s?\/\s?escrito|\b75\s?€|€\s?75\b|€75|€\s?50\s?\/\s?mes|50\s?€\s?\/\s?mes/;
   const hits = files.filter(f => bad.test(readFileSync(f, 'utf8'))).map(f => f.replace(root, 'src'));
   expect(hits).toEqual([]);

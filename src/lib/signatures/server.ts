@@ -3,7 +3,7 @@
 //   documents/{id}          — signatureRequestId / signatureStatus / lockedAt / kind set here only (D11).
 
 import { randomUUID } from 'crypto';
-import { refundSignature, SignatureQuotaError, useSignatureSend } from '@/lib/credits/server';
+import { refundSignature, SignatureQuotaError, consumeSignatureSend } from '@/lib/credits/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db, storage } from '@/lib/firebase-admin';
 import { buildDocHtml, signingHtmlFromSaved, withSignatureBlocks, type DocMeta } from '@/lib/doc-html';
@@ -111,7 +111,7 @@ export async function startSignatureRequest(uid: string, input: CreateSignatureI
   let sigLedger: string | null = null;
   if (provider.id === 'yousign') {
     try {
-      sigLedger = (await useSignatureSend({ uid, email: owner.email }, `${input.documentId}_${Date.now()}`, { route: '/api/signatures', docId: input.documentId })).ledgerId;
+      sigLedger = (await consumeSignatureSend({ uid, email: owner.email }, `${input.documentId}_${Date.now()}`, { route: '/api/signatures', docId: input.documentId })).ledgerId;
     } catch (e) {
       if (e instanceof SignatureQuotaError) throw fail(e.message, 'signature_quota', 402);
       console.error('[signatures] allowance check failed (allowed)', (e as Error).message);

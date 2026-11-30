@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-require-imports -- lazy requires keep each test's imports local */
 import { test, expect } from '@playwright/test';
 import { parseCheckout, sessionPlan } from '@/lib/checkout';
 

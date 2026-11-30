@@ -395,7 +395,7 @@ export class SignatureQuotaError extends Error {
  * One Firma Avocat send (D3): the period's allowance, then a signature pack. Own DocuSign and manual
  * signing never call this. Shadow: counted, never blocks. Returns a ledger id for refundSignature().
  */
-export async function useSignatureSend(actor: Actor, key: string, meta: ChargeMeta): Promise<{ ledgerId: string | null; source: string; wouldBlock: boolean }> {
+export async function consumeSignatureSend(actor: Actor, key: string, meta: ChargeMeta): Promise<{ ledgerId: string | null; source: string; wouldBlock: boolean }> {
   const mode = creditsMode();
   if (mode === 'off') return { ledgerId: null, source: 'off', wouldBlock: false };
   const subject: Subject = { kind: 'user', uid: actor.uid };

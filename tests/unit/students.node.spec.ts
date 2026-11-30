@@ -28,3 +28,14 @@ test('verification gate: verified login email → verified; anything else → ma
   expect(canBuyStudentPlan({ status: 'pending_verification' })).toBe(false);
   expect(canBuyStudentPlan(null)).toBe(false);
 });
+
+test('"Uso académico" mark only on Estudiante documents (Word body + footer)', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { buildDocHtml } = require('@/lib/doc-html') as typeof import('@/lib/doc-html');
+  const plain = buildDocHtml('# Demanda\n\nTexto.', 'Demanda');
+  const marked = buildDocHtml('# Demanda\n\nTexto.', 'Demanda', undefined, undefined, { academic: true });
+  expect(plain).not.toContain('doc-academic');
+  expect(marked).toContain('class="doc-academic"');
+  expect(marked).toContain('USO ACAD&Eacute;MICO &mdash; NO V&Aacute;LIDO PARA PRESENTAR');
+  expect(marked.match(/USO ACAD&Eacute;MICO/g)!.length).toBe(2);   // top line + Word page footer
+});
