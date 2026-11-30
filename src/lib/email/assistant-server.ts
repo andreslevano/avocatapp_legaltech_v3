@@ -16,6 +16,8 @@ import {
 } from './assistant-core';
 import { downloadOutlookAttachment, fetchOutlookMessage, searchOutlook } from './outlook';
 import { tokenFor, type EmailCaller } from './server';
+import { resolveSpace } from '@/lib/orgs/server';
+import { spaceFields } from '@/lib/orgs/core';
 
 const anthropic = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
 const FAST_MODEL = 'claude-haiku-4-5-20251001';    // planning + ranking (same as the single-email analysis)
@@ -188,7 +190,7 @@ const dedupe = (ps: Participant[]) => ps.filter((p, i) => ps.findIndex(x => x.em
 // ── 3. Relations with Avocat's data ─────────────────────────────────────
 
 export async function relatedInAvocat(c: EmailCaller, participants: Participant[], organizations: string[]): Promise<Suggestion[]> {
-  const uid = c.uid;
+  const uid = (await resolveSpace(c.uid)).ownerKey;   // the active space's records (personal or Empresa)
   const [clients, cases, negs, sigs, contracts] = await Promise.all([
     db().collection('clients').where('userId', '==', uid).get(),
     db().collection('cases').where('userId', '==', uid).get(),
@@ -238,19 +240,21 @@ export async function saveAttachment(c: EmailCaller, provider: EmailProvider, in
   const meta = msg.attachments.find(a => a.id === input.attachmentId);
   if (!meta) throw Object.assign(new Error('Adjunto no encontrado.'), { status: 404 });
   if (meta.size > MAX_ATTACHMENT_BYTES) throw Object.assign(new Error('El adjunto pesa más de 15 MB.'), { status: 400 });
+  const space = await resolveSpace(c.uid);   // saved into the active space (personal or Empresa)
   for (const [col, id] of [['cases', input.caseId], ['clients', input.clientId]] as const) {
-    if (id && (await db().collection(col).doc(id).get()).get('userId') !== c.uid) throw Object.assign(new Error('No encontrado.'), { status: 404 });
+    if (id && (await db().collection(col).doc(id).get()).get('userId') !== space.ownerKey) throw Object.assign(new Error('No encontrado.'), { status: 404 });
   }
   const bytes = await downloadAttachment(token, provider, input.messageId, input.attachmentId);
   const plan = (await db().collection('users').doc(c.uid).get()).get('plan') as string | undefined;
   const name = meta.name.replace(/[/\\]/g, '_').slice(0, 150) || 'adjunto';
-  const path = `users/${c.uid}/${PLAN_FOLDER[plan ?? ''] ?? 'abogado'}/${input.caseId ? `casos/${input.caseId}` : 'generacion-escritos'}/${Date.now()}_${name}`;
+  const root = space.org ? `orgs/${space.org.id}` : `users/${c.uid}/${PLAN_FOLDER[plan ?? ''] ?? 'abogado'}`;
+  const path = `${root}/${input.caseId ? `casos/${input.caseId}` : 'generacion-escritos'}/${Date.now()}_${name}`;
   const dlToken = randomUUID();
   await storage().bucket(bucketName()).file(path).save(bytes, { resumable: false, contentType: meta.mimeType, metadata: { metadata: { firebaseStorageDownloadTokens: dlToken } } });
   const ref = db().collection('documents').doc();
   const ext = (name.split('.').pop() ?? '').toLowerCase();
   await ref.set({
-    userId: c.uid, caseId: input.caseId ?? null, ...(input.clientId ? { clientId: input.clientId } : {}),
+    ...spaceFields(space.space, c.uid), caseId: input.caseId ?? null, ...(input.clientId ? { clientId: input.clientId } : {}),
     name, type: ext, size: bytes.length,
     storagePath: path, downloadUrl: firebaseDownloadUrl(bucketName(), path, dlToken), source: 'uploaded',
     origin: { kind: 'email', provider, subject: msg.subject.slice(0, 200), from: msg.from.slice(0, 200), date: msg.date },

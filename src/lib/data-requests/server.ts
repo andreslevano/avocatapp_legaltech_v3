@@ -13,6 +13,7 @@ import {
 import { effectiveStatus, expiryFrom, isValidEmail, linkUsable, submissionToClient, validateSubmission, type SubmissionResult } from './core';
 import { hashToken, newToken } from './token';
 import { clientRequestEmail, ownerCompletedEmail } from './emails';
+import { ownsRecord, resolveSpace } from '@/lib/orgs/server';
 
 export class DataRequestError extends Error {
   constructor(message: string, public code: string, public status: number) { super(message); }
@@ -21,7 +22,9 @@ export class DataRequestError extends Error {
 export interface DataRequest {
   id: string;
   ownerId: string;
-  orgId: null;
+  /** Empresa (phase 3): ownerId = 'org:{orgId}', the member who asked = createdBy. */
+  orgId: string | null;
+  createdBy?: string;
   clientId: string;
   clientName: string;
   clientEmail: string;
@@ -86,7 +89,7 @@ export async function ownerName(uid: string): Promise<{ name: string; email: str
 
 async function loadOwned(uid: string, id: string): Promise<DataRequest> {
   const snap = await requests().doc(id).get();
-  if (!snap.exists || snap.get('ownerId') !== uid) throw new DataRequestError('Solicitud no encontrada.', 'not_found', 404);
+  if (!snap.exists || !ownsRecord(await resolveSpace(uid), snap.data(), 'write')) throw new DataRequestError('Solicitud no encontrada.', 'not_found', 404);
   return { id: snap.id, ...(snap.data() as Omit<DataRequest, 'id'>) };
 }
 
@@ -96,7 +99,7 @@ function summary(r: Pick<DataRequest, 'id' | 'status' | 'documents' | 'expiresAt
 
 async function emailClient(r: DataRequest, token: string): Promise<boolean> {
   if (!emailConfigured()) return false;
-  const owner = await ownerName(r.ownerId);
+  const owner = await ownerName(r.createdBy ?? r.ownerId);
   const msg = clientRequestEmail({
     ownerName: owner.name, clientName: r.clientName, documents: documentsPhrase(r.documents),
     link: publicLink(token), expiresAt: r.expiresAt,
@@ -118,11 +121,12 @@ export async function createDataRequest(caller: Caller, input: { clientId?: unkn
   if (typeof input.clientId !== 'string' || !input.clientId) throw new DataRequestError('Falta el cliente.', 'invalid_input', 400);
   const docs = Array.isArray(input.documents) ? [...new Set(input.documents.filter(isDocId))] : [];
   if (docs.length === 0) throw new DataRequestError('Elige al menos un documento.', 'invalid_input', 400);
-  const allowed = new Set(availableDocs({ email: caller.email, emailVerified: caller.emailVerified }).map(d => d.id));
+  const space = await resolveSpace(caller.uid);   // personal or the active Empresa
+  const allowed = new Set(availableDocs({ email: caller.email, emailVerified: caller.emailVerified }, space.org).map(d => d.id));
   if (docs.some(d => !allowed.has(d))) throw new DataRequestError('Ese documento no está disponible para tu cuenta.', 'forbidden_document', 403);
 
   const clientSnap = await clients().doc(input.clientId).get();
-  if (!clientSnap.exists || clientSnap.get('userId') !== caller.uid) throw new DataRequestError('Cliente no encontrado.', 'not_found', 404);
+  if (!clientSnap.exists || clientSnap.get('userId') !== space.ownerKey) throw new DataRequestError('Cliente no encontrado.', 'not_found', 404);
   const clientEmail = String(clientSnap.get('email') ?? '').trim().toLowerCase();
   if (!isValidEmail(clientEmail)) throw new DataRequestError('El cliente necesita un email válido.', 'no_email', 422);
 
@@ -130,7 +134,7 @@ export async function createDataRequest(caller: Caller, input: { clientId?: unkn
   const prev = clientSnap.get('dataRequest') as { id?: string } | undefined;
   if (prev?.id) {
     await requests().doc(prev.id).get().then(s => {
-      if (s.exists && s.get('ownerId') === caller.uid && ['enviada', 'abierta'].includes(s.get('status'))) {
+      if (s.exists && s.get('ownerId') === space.ownerKey && ['enviada', 'abierta'].includes(s.get('status'))) {
         return s.ref.update({ status: 'revocada', tokenHash: null, updatedAt: nowIso() });
       }
     }).catch(() => {});
@@ -140,7 +144,7 @@ export async function createDataRequest(caller: Caller, input: { clientId?: unkn
   const at = nowIso();
   const ref = requests().doc();
   const r: DataRequest = {
-    id: ref.id, ownerId: caller.uid, orgId: null, clientId: clientSnap.id,
+    id: ref.id, ownerId: space.ownerKey, orgId: space.org?.id ?? null, ...(space.org ? { createdBy: caller.uid } : {}), clientId: clientSnap.id,
     clientName: String(clientSnap.get('name') ?? ''), clientEmail,
     documents: docs, fields: fieldsFor(docs), tokenHash, usedTokenHash: null,
     expiresAt: expiryFrom(new Date()), status: 'enviada', sentCount: 1, lastSentAt: at,
@@ -183,7 +187,7 @@ export async function linkRequestDocument(uid: string, id: string, input: { docI
   if (!isDocId(input.docId) || !r.documents.includes(input.docId)) throw new DataRequestError('Documento no solicitado.', 'invalid_input', 400);
   if (typeof input.documentId !== 'string' || !input.documentId) throw new DataRequestError('Falta el documento.', 'invalid_input', 400);
   const d = await db().collection('documents').doc(input.documentId).get();
-  if (!d.exists || d.get('userId') !== uid) throw new DataRequestError('Documento no encontrado.', 'not_found', 404);
+  if (!d.exists || d.get('userId') !== r.ownerId) throw new DataRequestError('Documento no encontrado.', 'not_found', 404);
   await requests().doc(id).update({ [`documentIds.${input.docId}`]: input.documentId, updatedAt: nowIso() });
   return { id, docId: input.docId, documentId: input.documentId };
 }
@@ -268,7 +272,7 @@ export async function submitPublic(token: string, body: Record<string, unknown>)
     tx.update(reqRef, { status: 'completada', submittedAt: at, tokenHash: null, usedTokenHash: hash, updatedAt: at });
     const notif = db().collection('notifications').doc();
     tx.create(notif, {
-      userId: r.ownerId, type: 'data_request', requestId: r.id, clientId: r.clientId,
+      userId: r.createdBy ?? r.ownerId, ...(r.orgId ? { orgId: r.orgId } : {}), type: 'data_request', requestId: r.id, clientId: r.clientId,
       title: `${result.values.name || r.clientName} ha completado sus datos`,
       body: `Ya puedes preparar: ${documentsPhrase(r.documents)}.`,
       url: '/clients', severity: 'low', dueDate: at.slice(0, 10),
@@ -279,7 +283,7 @@ export async function submitPublic(token: string, body: Record<string, unknown>)
   });
   if (outcome !== 'ok') return { ok: false, status: outcome === 'enviada' || outcome === 'abierta' ? 'invalida' : outcome };
 
-  const owner = await ownerName(found.ownerId);
+  const owner = await ownerName(found.createdBy ?? found.ownerId);
   if (owner.email && emailConfigured()) {
     const msg = ownerCompletedEmail({ clientName: result.values.name || found.clientName, documents: documentsPhrase(found.documents), link: `${appUrl()}/clients` });
     await sendEmail(owner.email, msg).catch(err => console.warn('[data-requests] owner email', (err as Error).message));

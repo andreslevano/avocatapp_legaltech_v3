@@ -3,6 +3,7 @@ import { FieldValue, type WriteBatch } from 'firebase-admin/firestore';
 import { storage } from '@/lib/firebase-admin';
 import { planFolderDelete } from '@/lib/folders/tree';
 import type { FolderDeleteMode } from '@/lib/folders/types';
+import { resolveSpace } from '@/lib/orgs/server';
 import {
   commitInBatches, documentRef, folderRef, loadUserDocs, loadUserFolders, requireUid,
 } from '@/lib/folders/server';
@@ -12,8 +13,12 @@ import {
 // delete-all: removes the subtree and its documents (records + Storage blobs); requires the counts
 // the user confirmed to match the current server state. Documents are never orphaned.
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
-  const uid = await requireUid(req);
-  if (typeof uid !== 'string') return uid;
+  const caller = await requireUid(req);
+  if (typeof caller !== 'string') return caller;
+  // Active space (phase 3): personal folders, or the Empresa's (owner, admin, editor).
+  const space = await resolveSpace(caller);
+  if (space.org && !['owner', 'admin', 'editor'].includes(space.member!.role)) return NextResponse.json({ error: 'Tu rol en la empresa es de solo lectura.' }, { status: 403 });
+  const uid = space.ownerKey;
 
   const body = await req.json().catch(() => null) as {
     mode?: unknown; confirm?: { folders?: unknown; documents?: unknown };

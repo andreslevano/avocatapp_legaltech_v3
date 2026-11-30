@@ -57,9 +57,9 @@ const money = (n: number, currency: Currency) =>
 
 export default function ServicesContractPage() {
   const { user, userDoc } = useAppAuth();
-  const { ownerKey } = useSpace();
+  const { ownerKey, org } = useSpace();
   const router = useRouter();
-  const enabled = orgNdaTemplateFor(user) === 'mobilityforwork';
+  const enabled = orgNdaTemplateFor(user, org) === 'mobilityforwork';
   // Org template: MOBIFORWORK header; the member's logo/colours/font (src/lib/branding.ts rule).
   const brand = useDocBranding({ company: MFW_SERVICES_TEMPLATE.company, cif: MFW_SERVICES_TEMPLATE.cif, member: enabled });
 

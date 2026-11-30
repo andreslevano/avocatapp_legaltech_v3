@@ -19,6 +19,7 @@ import { defaultLevel, isClauseLevel, levelAllows, MFW_PLAYBOOK, type ClauseLeve
 import { applyOwnerResponse, applyThirdParty, awaitsOwner, effectiveStatus, expiryFrom, linkShowsClauses, linkState, type LinkState } from './rules';
 import { counterpartyEmail, negotiationNotification, negotiationUrl, ownerEmail, type NegotiationEvent as NotifEvent } from './emails';
 import type { Counterparty, NegClause, Negotiation, NegotiationEvent, NegotiationStatus, Party } from './types';
+import { ownsRecord, resolveSpace } from '@/lib/orgs/server';
 
 export { NegotiationError };
 
@@ -31,10 +32,13 @@ export const publicLink = (token: string) => `${appUrl()}/negociacion/${token}`;
 
 type Stored = Omit<Negotiation, 'id'>;
 
+/** The person behind a negotiation (Empresa: the member who sent it) — notifications, names. */
+const personOf = (n: Pick<Negotiation, 'ownerId' | 'createdBy'>) => n.createdBy ?? n.ownerId;
+
 async function loadOwned(uid: string, id: string): Promise<Negotiation> {
   if (!/^[A-Za-z0-9_-]{1,64}$/.test(id)) throw new NegotiationError('Negociación no encontrada.', 'not_found', 404);
   const snap = await negotiations().doc(id).get();
-  if (!snap.exists || snap.get('ownerId') !== uid) throw new NegotiationError('Negociación no encontrada.', 'not_found', 404);
+  if (!snap.exists || !ownsRecord(await resolveSpace(uid), snap.data(), 'write')) throw new NegotiationError('Negociación no encontrada.', 'not_found', 404);
   return { id: snap.id, ...(snap.data() as Stored) };
 }
 
@@ -55,9 +59,9 @@ async function syncDocuments(n: Pick<Negotiation, 'id' | 'draftDocumentId' | 'fi
   ]).catch(err => console.warn('[negotiations] sync documents', (err as Error).message));
 }
 
-function notificationDoc(ownerId: string, notif: ReturnType<typeof negotiationNotification>, at: string) {
+function notificationDoc(n: Pick<Negotiation, 'ownerId' | 'createdBy' | 'orgId'>, notif: ReturnType<typeof negotiationNotification>, at: string) {
   return {
-    userId: ownerId, ...notif, dueDate: at.slice(0, 10),
+    userId: personOf(n), ...(n.orgId ? { orgId: n.orgId } : {}), ...notif, dueDate: at.slice(0, 10),
     // The owner gets their own email; keep it out of the contract-alerts digest.
     emailed: true, readAt: null, createdAt: at,
   };
@@ -65,7 +69,7 @@ function notificationDoc(ownerId: string, notif: ReturnType<typeof negotiationNo
 
 async function emailCounterparty(n: Negotiation, token: string, changes?: number): Promise<boolean> {
   if (!emailConfigured()) return false;
-  const owner = await ownerName(n.ownerId);
+  const owner = await ownerName(personOf(n));
   const msg = counterpartyEmail({
     ownerCompany: n.ownerCompany, ownerName: owner.name, ownerEmail: owner.email, counterpartyName: n.counterparty.name,
     title: n.title, round: n.round, link: publicLink(token), expiresAt: n.expiresAt, changes,
@@ -90,7 +94,8 @@ const sent = (id: string, status: NegotiationStatus, emailed: boolean, token: st
 // ── Owner actions ───────────────────────────────────────────────────
 
 export async function createNegotiation(caller: Caller, body: Record<string, unknown>): Promise<SentResult> {
-  if (orgNdaTemplateFor({ email: caller.email, emailVerified: caller.emailVerified }) !== 'mobilityforwork') {
+  const space = await resolveSpace(caller.uid);   // personal, or the active Empresa (its templates)
+  if (orgNdaTemplateFor({ email: caller.email, emailVerified: caller.emailVerified }, space.org) !== 'mobilityforwork') {
     throw new NegotiationError('La negociación solo está disponible para la plantilla de NDA de tu organización.', 'forbidden', 403);
   }
   const playbook = MFW_PLAYBOOK;
@@ -113,14 +118,14 @@ export async function createNegotiation(caller: Caller, body: Record<string, unk
 
   const draftRef = documents().doc(draftId);
   const draft = await draftRef.get();
-  if (!draft.exists || draft.get('userId') !== caller.uid) throw new NegotiationError('Borrador no encontrado.', 'not_found', 404);
+  if (!draft.exists || !ownsRecord(space, draft.data(), 'write')) throw new NegotiationError('Borrador no encontrado.', 'not_found', 404);
   if (draft.get('negotiation')) throw new NegotiationError('Este borrador ya está en negociación.', 'already_negotiating', 409);
   if (draft.get('signatureStatus') || draft.get('kind') === 'signed') throw new NegotiationError('Este documento ya se envió a firmar.', 'already_signing', 409);
 
   let clientId: string | null = null;
   if (typeof body.clientId === 'string' && body.clientId) {
     const c = await db().collection('clients').doc(body.clientId).get();
-    if (!c.exists || c.get('userId') !== caller.uid) throw new NegotiationError('Cliente no encontrado.', 'not_found', 404);
+    if (!c.exists || c.get('userId') !== space.ownerKey) throw new NegotiationError('Cliente no encontrado.', 'not_found', 404);
     clientId = c.id;
   }
 
@@ -134,7 +139,7 @@ export async function createNegotiation(caller: Caller, body: Record<string, unk
   const at = nowIso();
   const ref = negotiations().doc();
   const n: Negotiation = {
-    id: ref.id, ownerId: caller.uid, orgId: null, clientId,
+    id: ref.id, ownerId: space.ownerKey, orgId: space.org?.id ?? null, ...(space.org ? { createdBy: caller.uid } : {}), clientId,
     templateId: playbook.templateId, templateVersion: playbook.templateVersion, ownerCompany: playbook.company,
     title: signatureTitleFromName(String(draft.get('name') ?? 'NDA')),
     draftDocumentId: draftId, finalDocumentId: null, counterparty, showLevels: body.showLevels !== false,
@@ -215,7 +220,7 @@ export async function linkFinalDocument(uid: string, id: string, body: Record<st
   if (n.status !== 'acordado') throw new NegotiationError('La negociación aún no está acordada.', 'not_agreed', 409);
   const documentId = typeof body.documentId === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(body.documentId) ? body.documentId : '';
   const d = documentId ? await documents().doc(documentId).get() : null;
-  if (!d?.exists || d.get('userId') !== uid) throw new NegotiationError('Documento no encontrado.', 'not_found', 404);
+  if (!d?.exists || d.get('userId') !== n.ownerId) throw new NegotiationError('Documento no encontrado.', 'not_found', 404);
   if (documentId === n.draftDocumentId) throw new NegotiationError('Ese es el borrador, no la versión acordada.', 'invalid_input', 400);
   const at = nowIso();
   await Promise.all([
@@ -295,7 +300,7 @@ export async function getPublicView(token: string): Promise<PublicView> {
       const s = await tx.get(ref);
       if (s.get('openedAt')) return false;
       tx.update(ref, { openedAt: at, updatedAt: at });
-      tx.create(db().collection('notifications').doc(), notificationDoc(n.ownerId, negotiationNotification({
+      tx.create(db().collection('notifications').doc(), notificationDoc(n, negotiationNotification({
         event: 'opened', negotiationId: n.id, counterpartyName: n.counterparty.name, company: companyOf(n), round: n.round, version: n.version,
       }), at));
       tx.set(ref.collection('events').doc(), { type: 'opened', by: 'tercero', at, round: n.round });
@@ -341,7 +346,7 @@ export async function submitPublic(token: string, body: Record<string, unknown>)
     });
     const event: NotifEvent = agreed ? 'accepted' : 'submitted';
     const focus = out.clauses.find(awaitsOwner)?.key ?? null;
-    tx.create(db().collection('notifications').doc(), notificationDoc(n.ownerId, negotiationNotification({
+    tx.create(db().collection('notifications').doc(), notificationDoc(n, negotiationNotification({
       event, negotiationId: n.id, counterpartyName: n.counterparty.name, company: companyOf(n), round: n.round, version: n.version,
       proposals: out.counts.proposals, comments: out.counts.comments, focus,
     }), at));
@@ -357,7 +362,7 @@ export async function submitPublic(token: string, body: Record<string, unknown>)
 
   const { n, out, event, focus } = r;
   await syncDocuments(n, out.status);
-  const owner = await ownerName(n.ownerId);
+  const owner = await ownerName(personOf(n));
   if (owner.email && emailConfigured()) {
     const msg = ownerEmail({
       event: event === 'accepted' ? 'accepted' : 'submitted', counterpartyName: n.counterparty.name, company: companyOf(n), title: n.title,
@@ -383,7 +388,7 @@ export async function runNegotiationExpiryScan(now: Date = new Date()): Promise<
     const at = nowIso();
     const batch = db().batch();
     batch.update(d.ref, { expiringNotifiedAt: at });
-    batch.create(db().collection('notifications').doc(), notificationDoc(n.ownerId, negotiationNotification({
+    batch.create(db().collection('notifications').doc(), notificationDoc(n, negotiationNotification({
       event: 'expiring', negotiationId: n.id, counterpartyName: n.counterparty.name, company: companyOf(n), round: n.round, version: n.version,
     }), at));
     await batch.commit().then(() => { notified++; }).catch(err => console.warn('[negotiations] expiring', (err as Error).message));

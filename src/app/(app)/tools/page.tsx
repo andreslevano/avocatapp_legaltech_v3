@@ -14,6 +14,7 @@ import { TOOL_GROUPS as GROUPS, moveTool, resolveLayout, type ToolGroupId as Gro
 import { IconButton } from '@/components/ui/IconButton';
 import { orgNdaTemplateFor } from '@/lib/org-templates';
 import { Banknote, ChartColumn, FileLock2, FilePenLine, GraduationCap, Handshake, Mail, Scale, Search, Star, type LucideIcon } from 'lucide-react';
+import { useSpace } from '@/contexts/SpaceContext';
 
 interface Tool {
   href: string;
@@ -97,6 +98,7 @@ const CREDITOS_TOPUP_EUR10 = 10;
 
 export default function ToolsPage() {
   const { user, userDoc } = useAppAuth();
+  const { org } = useSpace();
   const isAutoservicio = userDoc.plan === 'Autoservicio';
   const isEstudiantes = userDoc.plan === 'Estudiantes';
   const [topping, setTopping] = useState(false);
@@ -105,7 +107,7 @@ export default function ToolsPage() {
     ...(isEstudiantes ? TOOLS_ESTUDIANTES : []),
     ...(isAutoservicio ? TOOLS_AUTOSERVICIO : []),
     ...TOOLS_COMMON.slice(0, 1),
-    ...(orgNdaTemplateFor(user) === 'mobilityforwork' ? TOOLS_MOBILITYFORWORK : []),
+    ...(orgNdaTemplateFor(user, org) === 'mobilityforwork' ? TOOLS_MOBILITYFORWORK : []),
     ...TOOLS_COMMON.slice(1),
   ];
   const byHref = new Map(tools.map(t => [t.href, t]));

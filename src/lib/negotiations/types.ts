@@ -36,7 +36,9 @@ export interface Counterparty { name: string; email: string; company?: string }
 export interface Negotiation {
   id: string;
   ownerId: string;
-  orgId: null;
+  /** Empresa negotiations (phase 3): ownerId = 'org:{orgId}', the member who sent it = createdBy. */
+  orgId: string | null;
+  createdBy?: string;
   clientId: string | null;
   templateId: string;
   templateVersion: string;

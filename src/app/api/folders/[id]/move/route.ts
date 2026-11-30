@@ -2,13 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { planFolderMove } from '@/lib/folders/tree';
 import { commitInBatches, folderRef, loadUserFolders, requireUid } from '@/lib/folders/server';
+import { resolveSpace } from '@/lib/orgs/server';
 
 // POST /api/folders/{id}/move  { parentId: string | null }
 // Re-parents a folder and rewrites ancestors/depth of its whole subtree. Rejects cycles,
 // depth > 8 and name clashes in the destination. Documents keep their folderId (and Storage path).
 export async function POST(req: NextRequest, { params }: { params: { id: string } }) {
-  const uid = await requireUid(req);
-  if (typeof uid !== 'string') return uid;
+  const caller = await requireUid(req);
+  if (typeof caller !== 'string') return caller;
+  // Active space (phase 3): personal folders, or the Empresa's (owner, admin, editor).
+  const space = await resolveSpace(caller);
+  if (space.org && !['owner', 'admin', 'editor'].includes(space.member!.role)) return NextResponse.json({ error: 'Tu rol en la empresa es de solo lectura.' }, { status: 403 });
+  const uid = space.ownerKey;
 
   const body = await req.json().catch(() => null) as { parentId?: unknown } | null;
   const parentId = body?.parentId ?? null;

@@ -189,7 +189,7 @@ const ROLES = ['Demandante','Demandado','Actor','Parte actora','Parte demandada'
 
 export default function GeneracionPage() {
   const { user, userDoc } = useAppAuth();
-  const { ownerKey } = useSpace();
+  const { ownerKey, org } = useSpace();
   const brand = useDocBranding();
 
   // Step machine
@@ -215,7 +215,7 @@ export default function GeneracionPage() {
   };
   const [selectedType, setSelectedType] = useState<DocType | null>(null);
   // MOBIFORWORK: NDAs come only from the lawyer-validated template (/tools/nda), never drafted here.
-  const orgNda = orgNdaTemplateFor(user) !== null;
+  const orgNda = orgNdaTemplateFor(user, org) !== null;
   const [customType,   setCustomType]   = useState('');
   // Opened from a case: the escrito is prefilled from it and saved in it.
   const [forCase, setForCase] = useState<CaseDoc | null>(null);

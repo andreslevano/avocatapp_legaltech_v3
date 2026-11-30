@@ -12,15 +12,17 @@ import PrepareNegotiation from '@/components/negotiations/PrepareNegotiation';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { orgNdaTemplateFor } from '@/lib/org-templates';
 import { readDraft, type DraftHandoff } from '@/lib/negotiations/client';
+import { useSpace } from '@/contexts/SpaceContext';
 
 function NewNegotiation() {
   const { user } = useAppAuth();
+  const { org } = useSpace();
   const params = useSearchParams();
   const draftId = params?.get('draft') ?? '';
   const [draft, setDraft] = useState<DraftHandoff | null | undefined>(undefined);
   useEffect(() => { setDraft(draftId ? readDraft(draftId) : null); }, [draftId]);
 
-  if (orgNdaTemplateFor(user) !== 'mobilityforwork') {
+  if (orgNdaTemplateFor(user, org) !== 'mobilityforwork') {
     return <Alert tone="info">La negociación de NDA está disponible con la plantilla de NDA de tu organización.</Alert>;
   }
   if (draft === undefined) return <p className="text-caption text-text-muted">Cargando…</p>;

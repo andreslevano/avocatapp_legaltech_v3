@@ -48,8 +48,8 @@ const EMPTY_FORM: NewClientForm = {
 
 export default function ClientsPage() {
   const { user, userDoc } = useAppAuth();
-  const { ownerKey } = useSpace();
-  const requestableDocs = availableDocs(user);
+  const { ownerKey, org } = useSpace();
+  const requestableDocs = availableDocs(user, org);
   const [clients, setClients] = useState<ClientDoc[]>([]);
   const [cases,   setCases]   = useState<CaseDoc[]>([]);
   const [loading, setLoading] = useState(true);

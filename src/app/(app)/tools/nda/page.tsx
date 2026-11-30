@@ -101,7 +101,7 @@ function ParteFields({ label, value, onChange, headerAction }: ParteFieldsProps)
 
 export default function NdaPage() {
   const { user, userDoc } = useAppAuth();
-  const { ownerKey } = useSpace();
+  const { ownerKey, org } = useSpace();
   const router = useRouter();
   const ud = userDoc as unknown as Record<string, unknown>;
   const signatureUrl = (ud.signatureUrl as string) || undefined;
@@ -119,7 +119,7 @@ export default function NdaPage() {
   const [receptora, setReceptora]     = useState<Parte>(EMPTY_PARTE);
   const [objeto, setObjeto]           = useState('');
   // Organisation template (MOBIFORWORK, lawyer-validated): deterministic text, only these fields vary.
-  const orgTpl = orgNdaTemplateFor(user);
+  const orgTpl = orgNdaTemplateFor(user, org);
   // Document branding; on the org template the user is a member (orgNdaTemplateFor matched).
   const brand = useDocBranding(orgTpl ? { company: MFW_NDA_TEMPLATE.company, cif: MFW_NDA_TEMPLATE.cif, member: true } : null);
   const [mfwReceptor, setMfwReceptor] = useState<MfwReceptor>({ tipo: 'sociedad' });
@@ -403,7 +403,7 @@ export default function NdaPage() {
           });
           setSaved(true);
           setSavedDocId(record.id);
-          if (requestParams.requestId) linkRequestDocument(user, requestParams.requestId, ndaDocFor(user), record.id);
+          if (requestParams.requestId) linkRequestDocument(user, requestParams.requestId, ndaDocFor(user, org), record.id);
           // F0: structured contract record from the form (dates, parties) for expiry alerts.
           if (contractsOn) {
             createNdaContract(user, orgTpl ? {

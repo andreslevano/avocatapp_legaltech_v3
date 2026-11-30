@@ -57,14 +57,14 @@ export const isDocId = (x: unknown): x is DocId => typeof x === 'string' && REQU
  * Documents this user may request: MOBIFORWORK ones only for that organisation's users. Those users
  * always get the MOBIFORWORK template on /tools/nda, so the generic NDA isn't offered to them.
  */
-export function availableDocs(user: Parameters<typeof orgNdaTemplateFor>[0]): RequestableDoc[] {
-  const org = orgNdaTemplateFor(user);
+export function availableDocs(user: Parameters<typeof orgNdaTemplateFor>[0], space?: Parameters<typeof orgNdaTemplateFor>[1]): RequestableDoc[] {
+  const org = orgNdaTemplateFor(user, space);
   return REQUESTABLE_DOCS.filter(d => (d.orgOnly ? d.orgOnly === org : !(org && d.id === 'nda_generico')));
 }
 
 /** The DocId a tool page prepares for this user. */
-export function ndaDocFor(user: Parameters<typeof orgNdaTemplateFor>[0]): DocId {
-  return orgNdaTemplateFor(user) === 'mobilityforwork' ? 'nda_mfw' : 'nda_generico';
+export function ndaDocFor(user: Parameters<typeof orgNdaTemplateFor>[0], space?: Parameters<typeof orgNdaTemplateFor>[1]): DocId {
+  return orgNdaTemplateFor(user, space) === 'mobilityforwork' ? 'nda_mfw' : 'nda_generico';
 }
 
 /** True when some requested document lets the counterparty sign for a company. */

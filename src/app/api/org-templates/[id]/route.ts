@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { authAdmin, db } from '@/lib/firebase-admin';
 import { orgNdaTemplateFor } from '@/lib/org-templates';
+import { resolveSpace } from '@/lib/orgs/server';
 
 export const dynamic = 'force-dynamic';
 
@@ -23,7 +24,9 @@ export async function GET(req: NextRequest, { params }: { params: { id: string }
     return NextResponse.json({ error: 'Invalid token' }, { status: 401 });
   }
   const org = ORG_OF[params.id];
-  if (!org || orgNdaTemplateFor({ email, emailVerified }) !== org) return NextResponse.json({ error: 'No disponible' }, { status: 403 });
+  const uid = (await authAdmin().verifyIdToken(idToken)).uid;
+  const space = await resolveSpace(uid);   // Empresa space: the org's templates (membership)
+  if (!org || orgNdaTemplateFor({ email, emailVerified }, space.org) !== org) return NextResponse.json({ error: 'No disponible' }, { status: 403 });
   const snap = await db().collection('org_templates').doc(params.id).get();
   return NextResponse.json({ fixed: (snap.get('fixed') as Record<string, string> | undefined) ?? {} });
 }
