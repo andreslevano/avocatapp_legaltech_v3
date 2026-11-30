@@ -1,6 +1,64 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    // ── Empresa organisations (phase 3, src/lib/orgs) ─────────────────────────────────────────────
+    // Org data lives in the same collections as personal data with userId/ownerId = 'org:{orgId}',
+    // orgId and createdBy. Personal rules (userId == uid) never match it; org rules check an ACTIVE
+    // membership in orgs/{orgId}/members/{uid}. Org list queries filter on orgId (members with scope
+    // 'assigned' add array-contains on assignees, or createdBy == uid) so the rules can be proven.
+    // assignees is server-only (/api/orgs/{orgId}/assignees). Externals never match these rules.
+    function memberPath(orgId) {
+      return /databases/$(database)/documents/orgs/$(orgId)/members/$(request.auth.uid);
+    }
+    function isOrgMember(orgId) {
+      return request.auth != null && orgId is string && exists(memberPath(orgId))
+        && get(memberPath(orgId)).data.status == 'active';
+    }
+    function orgRole(orgId) {
+      return get(memberPath(orgId)).data.role;
+    }
+    function orgCanWrite(orgId) {
+      return isOrgMember(orgId) && orgRole(orgId) in ['owner', 'admin', 'editor'];
+    }
+    function orgCanManage(orgId) {
+      return isOrgMember(orgId) && orgRole(orgId) in ['owner', 'admin'];
+    }
+    function orgSeesAll(orgId) {
+      return get(memberPath(orgId)).data.scope == 'all' || orgRole(orgId) in ['owner', 'admin'];
+    }
+    // Org record readable by this member (scope 'assigned': assigned to them or created by them).
+    function orgReadable(d) {
+      return 'orgId' in d && isOrgMember(d.orgId)
+        && (orgSeesAll(d.orgId) || request.auth.uid in d.assignees || d.createdBy == request.auth.uid);
+    }
+    // Org record visible to the whole membership regardless of scope (clients, folders, requests…).
+    function orgShared(d) {
+      return 'orgId' in d && isOrgMember(d.orgId);
+    }
+    // A new org record: owner key, creator, write role; no server-only fields.
+    function orgCreate(d) {
+      return 'orgId' in d && d.orgId is string && d.userId == 'org:' + d.orgId
+        && d.createdBy == request.auth.uid && orgCanWrite(d.orgId) && !('assignees' in d);
+    }
+    // An org record edit: write role, and the owner key / org / creator / assignees don't move.
+    function orgUpdate() {
+      return 'orgId' in resource.data && orgCanWrite(resource.data.orgId)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['userId', 'orgId', 'createdBy', 'assignees']);
+    }
+
+    // orgs/{orgId}: members read the organisation; members/{uid}: managers read everyone, a member reads
+    // their own membership. Every write is server-only (Admin SDK). org_invites, org_proposals: server-only
+    // (catch-all deny). orgs/{orgId}/conversations: the agent's org chats, the author reads them while a member.
+    match /orgs/{orgId} {
+      allow read: if isOrgMember(orgId);
+      match /members/{memberUid} {
+        allow read: if request.auth != null && (memberUid == request.auth.uid || orgCanManage(orgId));
+      }
+      match /conversations/{conversationId} {
+        allow read: if isOrgMember(orgId) && resource.data.userId == request.auth.uid;
+      }
+    }
+
     // Contact messages: allow public writes, but only authenticated users can read
     match /contact_messages/{messageId} {
       allow create: if request.resource.data.keys().hasAll(['name', 'email', 'message', 'createdAt', 'status'])
@@ -43,13 +101,13 @@ service cloud.firestore {
       // change later: it decides whether an account predates payment enforcement (src/lib/billing).
       allow create: if request.auth != null && request.auth.uid == userId
         && !('integrations' in request.resource.data)
-        && !request.resource.data.keys().hasAny(['creditos_disponibles', 'creditos_consumidos', 'stripe_customer_id', 'planTier', 'welcomeCreditsGranted', 'billing', 'studentVerification'])
+        && !request.resource.data.keys().hasAny(['creditos_disponibles', 'creditos_consumidos', 'stripe_customer_id', 'planTier', 'welcomeCreditsGranted', 'billing', 'studentVerification', 'orgIds', 'activeSpace'])
         && request.resource.data.createdAt == request.time
         && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false)
         && (!('branding' in request.resource.data) || validBranding(request.resource.data.branding, userId));
       allow update: if request.auth != null && request.auth.uid == userId
         && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['creditos_disponibles', 'creditos_consumidos', 'stripe_customer_id', 'integrations', 'isAdmin', 'planTier', 'welcomeCreditsGranted', 'billing', 'createdAt', 'studentVerification'])
+            .hasAny(['creditos_disponibles', 'creditos_consumidos', 'stripe_customer_id', 'integrations', 'isAdmin', 'planTier', 'welcomeCreditsGranted', 'billing', 'createdAt', 'studentVerification', 'orgIds', 'activeSpace'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['branding'])
             || validBranding(request.resource.data.branding, userId));
     }
@@ -91,14 +149,21 @@ service cloud.firestore {
     // Credit engine (src/lib/credits, docs/empresa/PLAN.md §4). Server-only writes (Admin SDK).
     // A personal account is credit_accounts/u_{uid}; organisation accounts (o_{orgId}) arrive in
     // phase 3 and stay denied until then.
+    // Organisation pool o_{orgId}: members read the balance; buckets for owner/admin; ledger entries:
+    // owner/admin read all of the org's, a member reads their own (actorUid). `space` = orgId.
     match /credit_accounts/{subjectId} {
-      allow read: if request.auth != null && subjectId == 'u_' + request.auth.uid;
+      allow read: if request.auth != null && (subjectId == 'u_' + request.auth.uid
+        || (subjectId.matches('o_.+') && isOrgMember(subjectId[2:])));
       match /buckets/{bucketId} {
-        allow read: if request.auth != null && subjectId == 'u_' + request.auth.uid;
+        allow read: if request.auth != null && (subjectId == 'u_' + request.auth.uid
+          || (subjectId.matches('o_.+') && orgCanManage(subjectId[2:])));
       }
     }
     match /credit_ledger/{entryId} {
-      allow read: if request.auth != null && resource.data.subjectId == 'u_' + request.auth.uid;
+      allow read: if request.auth != null && (resource.data.subjectId == 'u_' + request.auth.uid
+        || (resource.data.subjectId == 'o_' + resource.data.space
+            && (orgCanManage(resource.data.space)
+                || (isOrgMember(resource.data.space) && resource.data.actorUid == request.auth.uid))));
     }
 
     // users/{userId}/reclamaciones_cantidades: owner can read; writes are Admin-SDK-only
@@ -115,14 +180,28 @@ service cloud.firestore {
 
     // cases: owned by the userId field
     match /cases/{caseId} {
-      allow read, update, delete: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid && notStudent();
+      allow read: if request.auth != null && (resource.data.userId == request.auth.uid || orgReadable(resource.data));
+      allow update: if request.auth != null
+        && ((resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid && !('orgId' in request.resource.data))
+          || (orgReadable(resource.data) && orgUpdate()));
+      allow delete: if request.auth != null
+        && (resource.data.userId == request.auth.uid || (orgReadable(resource.data) && orgCanWrite(resource.data.orgId)));
+      allow create: if request.auth != null
+        && ((request.resource.data.userId == request.auth.uid && !('orgId' in request.resource.data) && notStudent())
+          || orgCreate(request.resource.data));
     }
 
     // clients: owned by the userId field
     match /clients/{clientId} {
-      allow read, update, delete: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid && notStudent();
+      allow read: if request.auth != null && (resource.data.userId == request.auth.uid || orgShared(resource.data));
+      allow update: if request.auth != null
+        && ((resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid && !('orgId' in request.resource.data))
+          || orgUpdate());
+      allow delete: if request.auth != null
+        && (resource.data.userId == request.auth.uid || ('orgId' in resource.data && orgCanWrite(resource.data.orgId)));
+      allow create: if request.auth != null
+        && ((request.resource.data.userId == request.auth.uid && !('orgId' in request.resource.data) && notStudent())
+          || orgCreate(request.resource.data));
     }
 
     // users/{uid}/conversations: AI agent history (written by /api/agent-v2 with the Admin SDK).
@@ -144,6 +223,13 @@ service cloud.firestore {
         && exists(/databases/$(database)/documents/folders/$(folderId))
         && get(/databases/$(database)/documents/folders/$(folderId)).data.userId == request.auth.uid;
     }
+    // The folder belongs to the same space as the record (personal: same user; org: same orgId).
+    function folderInSpace(folderId, d) {
+      return ('orgId' in d)
+        ? (folderId is string && exists(/databases/$(database)/documents/folders/$(folderId))
+            && get(/databases/$(database)/documents/folders/$(folderId)).data.get('orgId', '') == d.orgId)
+        : ownsFolder(folderId);
+    }
 
     // DocuSign (D11): signature state on documents is written by /api/signatures only.
     function signatureFields() {
@@ -157,17 +243,21 @@ service cloud.firestore {
     }
 
     match /documents/{docId} {
-      allow read, delete: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid
+      allow read: if request.auth != null && (resource.data.userId == request.auth.uid || orgReadable(resource.data));
+      allow delete: if request.auth != null
+        && (resource.data.userId == request.auth.uid || (orgReadable(resource.data) && orgCanWrite(resource.data.orgId)));
+      allow create: if request.auth != null
+        && ((request.resource.data.userId == request.auth.uid && !('orgId' in request.resource.data)) || orgCreate(request.resource.data))
         && !request.resource.data.keys().hasAny(signatureFields())
         && (!('folderId' in request.resource.data) || request.resource.data.folderId == null
-            || ownsFolder(request.resource.data.folderId));
-      allow update: if request.auth != null && resource.data.userId == request.auth.uid
-        && request.resource.data.userId == request.auth.uid
+            || folderInSpace(request.resource.data.folderId, request.resource.data));
+      allow update: if request.auth != null
+        && ((resource.data.userId == request.auth.uid && request.resource.data.userId == request.auth.uid && !('orgId' in request.resource.data))
+          || (orgReadable(resource.data) && orgUpdate()))
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(signatureFields())
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['folderId'])
             || request.resource.data.folderId == null
-            || ownsFolder(request.resource.data.folderId));
+            || folderInSpace(request.resource.data.folderId, resource.data));
     }
 
     // folders (D1): user-managed tree, metadata only. Clients may create and rename;
@@ -179,11 +269,13 @@ service cloud.firestore {
     }
 
     match /folders/{folderId} {
-      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow read: if request.auth != null && (resource.data.userId == request.auth.uid || orgShared(resource.data));
 
       allow create: if request.auth != null
-        && request.resource.data.userId == request.auth.uid
-        && request.resource.data.keys().hasOnly(['userId', 'name', 'parentId', 'ancestors', 'depth', 'color', 'createdAt', 'updatedAt'])
+        && ((request.resource.data.userId == request.auth.uid
+              && request.resource.data.keys().hasOnly(['userId', 'name', 'parentId', 'ancestors', 'depth', 'color', 'createdAt', 'updatedAt']))
+          || (orgCreate(request.resource.data)
+              && request.resource.data.keys().hasOnly(['userId', 'orgId', 'createdBy', 'name', 'parentId', 'ancestors', 'depth', 'color', 'createdAt', 'updatedAt'])))
         && request.resource.data.keys().hasAll(['userId', 'name', 'parentId', 'ancestors', 'depth'])
         && isValidFolderName(request.resource.data.name)
         && request.resource.data.ancestors is list
@@ -193,7 +285,7 @@ service cloud.firestore {
             && request.resource.data.ancestors.size() == 0
             && request.resource.data.depth == 1)
           || (request.resource.data.parentId is string
-            && ownsFolder(request.resource.data.parentId)
+            && folderInSpace(request.resource.data.parentId, request.resource.data)
             && request.resource.data.ancestors
                  == get(/databases/$(database)/documents/folders/$(request.resource.data.parentId)).data.ancestors
                       .concat([request.resource.data.parentId])
@@ -202,7 +294,8 @@ service cloud.firestore {
             && request.resource.data.depth <= 8)
         );
 
-      allow update: if request.auth != null && resource.data.userId == request.auth.uid
+      allow update: if request.auth != null
+        && (resource.data.userId == request.auth.uid || ('orgId' in resource.data && orgCanWrite(resource.data.orgId)))
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'color', 'updatedAt'])
         && isValidFolderName(request.resource.data.name);
 
@@ -229,7 +322,7 @@ service cloud.firestore {
 
     // signature_requests/{id}: DocuSign envelopes (Phase 2). Owner reads; Admin SDK writes.
     match /signature_requests/{requestId} {
-      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow read: if request.auth != null && (resource.data.userId == request.auth.uid || orgReadable(resource.data));
     }
 
     // signature_webhook_events/{eventId} (Yousign webhook events, processed in the background) and
@@ -239,24 +332,25 @@ service cloud.firestore {
     // contracts/{id}: structured contract data (F0). Owner reads; every write goes through
     // /api/contracts (Admin SDK) so dates are always computed server-side.
     match /contracts/{contractId} {
-      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow read: if request.auth != null && (resource.data.userId == request.auth.uid || orgReadable(resource.data));
     }
 
     // data_requests/{id}: "Solicitar datos al cliente". The owner reads their own requests; every
     // write (create, resend, revoke, the client's submission) goes through the server with the Admin
     // SDK. The public link never reads Firestore directly: it calls /api/data-requests/public/{token}.
     match /data_requests/{requestId} {
-      allow read: if request.auth != null && resource.data.ownerId == request.auth.uid;
+      allow read: if request.auth != null && (resource.data.ownerId == request.auth.uid || orgShared(resource.data));
     }
 
     // negotiations/{id} (NDA negotiation before signature): the owner reads the negotiation, its
     // versions and its audit log. No client writes: the owner acts through /api/negotiations/* and the
     // other party through the token link (Admin SDK).
     match /negotiations/{negotiationId} {
-      allow read: if request.auth != null && resource.data.ownerId == request.auth.uid;
+      allow read: if request.auth != null && (resource.data.ownerId == request.auth.uid || orgShared(resource.data));
       match /{sub}/{subId} {
         allow read: if request.auth != null && (sub == 'versions' || sub == 'events')
-          && get(/databases/$(database)/documents/negotiations/$(negotiationId)).data.ownerId == request.auth.uid;
+          && (get(/databases/$(database)/documents/negotiations/$(negotiationId)).data.ownerId == request.auth.uid
+            || orgShared(get(/databases/$(database)/documents/negotiations/$(negotiationId)).data));
       }
     }
 
@@ -287,12 +381,12 @@ service cloud.firestore {
       allow read: if request.auth != null;
     }
     match /nda_checks/{checkId} {
-      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow read: if request.auth != null && (resource.data.userId == request.auth.uid || orgShared(resource.data));
     }
 
     // import_jobs/{id}: OneDrive / SharePoint imports (F1). Owner reads progress; the server writes.
     match /import_jobs/{jobId} {
-      allow read: if request.auth != null && resource.data.userId == request.auth.uid;
+      allow read: if request.auth != null && (resource.data.userId == request.auth.uid || orgShared(resource.data));
     }
 
     // integration_secrets/{uid}: encrypted OAuth tokens (Microsoft F1, DocuSign D4). Admin SDK only —

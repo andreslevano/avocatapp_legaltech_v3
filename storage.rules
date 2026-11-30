@@ -43,6 +43,21 @@ service firebase.storage {
       allow create, update: if request.auth != null && request.auth.uid == userId
         && !request.resource.name.matches('users/[^/]+/branding/.*');
     }
+    // Empresa organisations (phase 3): orgs/{orgId}/{section}/… — any active member reads; owner, admin
+    // and editor write. Membership lives in Firestore (orgs/{orgId}/members/{uid}). ≤ 50 MB per file.
+    function orgMember(orgId) {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/orgs/$(orgId)/members/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/orgs/$(orgId)/members/$(request.auth.uid)).data.status == 'active';
+    }
+    match /orgs/{orgId}/{allPaths=**} {
+      allow read: if orgMember(orgId);
+      allow delete: if orgMember(orgId)
+        && firestore.get(/databases/(default)/documents/orgs/$(orgId)/members/$(request.auth.uid)).data.role in ['owner', 'admin', 'editor'];
+      allow create, update: if orgMember(orgId)
+        && firestore.get(/databases/(default)/documents/orgs/$(orgId)/members/$(request.auth.uid)).data.role in ['owner', 'admin', 'editor']
+        && request.resource.size < 50 * 1024 * 1024;
+    }
     match /accion-tutela/{userId}/{allPaths=**} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
     }
