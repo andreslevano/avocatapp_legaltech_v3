@@ -17,7 +17,6 @@ import AppHeader from '@/components/layout/AppHeader';
 import CaseAssignees from '@/components/orgs/CaseAssignees';
 import { Button } from '@/components/ui/Button';
 import type { Timestamp } from 'firebase/firestore';
-import type { OcrPdfProgress } from '@/lib/ocr-pdf-client';
 import SignaturePanel from '@/components/signatures/SignaturePanel';
 import SignDocumentSheet from '@/components/signatures/SignDocumentSheet';
 import { canSendForSignature } from '@/lib/signatures/eligibility';
@@ -54,11 +53,6 @@ const STATUS_STYLE: Record<string, string> = {
 const TYPE_LABELS: Record<string, string> = {
   civil: 'Civil', laboral: 'Laboral', contractual: 'Contractual',
   familia: 'Familia', penal: 'Penal', sucesoral: 'Sucesoral', otro: 'Otro',
-};
-
-const STRATEGY_LABEL: Record<string, string> = {
-  'text-pdf': 'PDF con texto', ocr: 'PDF escaneado (OCR)',
-  txt: 'Texto plano', docx: 'Word', unsupported: 'Formato no soportado',
 };
 
 
@@ -228,22 +222,18 @@ export default function CaseDetailPage() {
       for (const file of arr) {
         const nameLc = file.name.toLowerCase();
         let text = '';
-        let strategy = 'unsupported';
 
         if (nameLc.endsWith('.txt') || nameLc.endsWith('.md') || file.type.startsWith('text/')) {
-          text = await file.text(); strategy = 'txt';
+          text = await file.text();
         } else if (nameLc.endsWith('.pdf') || file.type === 'application/pdf') {
           try {
             const t = await extractPdfTextLayer(file);
-            if (usefulChars(t) >= MIN_USEFUL_CHARS) { text = t; strategy = 'text-pdf'; }
+            if (usefulChars(t) >= MIN_USEFUL_CHARS) { text = t; }
             else {
               const { extractTextFromPdfWithOcr } = await import('@/lib/ocr-pdf-client');
-              text = await extractTextFromPdfWithOcr(file, (_p: OcrPdfProgress) => {});
-              strategy = 'ocr';
+              text = await extractTextFromPdfWithOcr(file, () => {});
             }
-          } catch { strategy = 'text-pdf'; }
-        } else if (nameLc.endsWith('.docx')) {
-          strategy = 'docx';
+          } catch { /* no text layer: indexed without text */ }
         }
 
         const record = await saveDocumentToStorage({
@@ -269,7 +259,7 @@ export default function CaseDetailPage() {
       }
       setUploadMsg(`${arr.length} archivo${arr.length !== 1 ? 's' : ''} subido${arr.length !== 1 ? 's' : ''}`);
       setTimeout(() => setUploadMsg(''), 4000);
-    } catch (err) {
+    } catch {
       setUploadMsg('Error al subir el archivo.');
     } finally {
       setUploading(false);

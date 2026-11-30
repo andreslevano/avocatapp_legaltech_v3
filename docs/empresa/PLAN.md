@@ -335,3 +335,22 @@ Changes to the plan:
 - Grants are **state-based** (recomputed from `users.billing`), not event-based: a lost webhook can't lose credits — the daily job recovers it.
 - The legacy Estudiantes per-document flow (`tools/estudiantes`, Cloud Function generation) is untouched and its PDFs don't carry the academic mark yet; it goes away when the 60-credit plan is sold.
 - Rules tests for students (`tests/rules/students.rules.spec.ts`) written, not run (JDK 17).
+
+## Phase 3 — status (branch `feat/empresa-p3-orgs`, 30 Nov 2026)
+
+**Storage model (changed from §6):** org records live in the same collections with `userId`/`ownerId` = `org:{orgId}` (the *owner key*), plus `orgId` and `createdBy`. Personal queries and rules (`userId == uid`) can never return org data, a member who leaves loses access, and no backfill is needed. Browser list queries filter on `orgId` (scope `assigned`: `assignees array-contains uid` ∪ `createdBy == uid`) so the rules can be proven; server code (Admin SDK) queries by owner key and checks `recordAllowed` (src/lib/orgs/core.ts — the same rule as firestore.rules).
+
+Done:
+- `src/lib/orgs/{core,server,emails,route,usage,pending-invite}.ts`: roles (owner/admin/editor/viewer), scope (all/assigned), seats (D6: included + extra ≤ tier max; open invites hold a seat), domain proposals (verified email, public providers never; admin approves — D10), invites (hashed token, 14 days, same verified email = consent), member monthly credit limits, manual provisioning (D9).
+- Routes: `/api/orgs/me`, `/space`, `/invite/{token}`, `/proposals`, `/{orgId}` (settings), `/{orgId}/members[/uid]`, `/invites[/id]`, `/proposals/{uid}`, `/assignees`, `/usage`; `/api/admin/orgs` (dry-run unless `apply`). Scripts: `scripts/orgs/provision-org.ts`, `provision-mobiforwork.ts` (dry-run default).
+- Two spaces: `users.activeSpace` + `users.orgIds` (server-only), `SpaceProvider` / `useSpace()` (personal fallback outside the shell), switcher + "Únete a {Empresa}" in the profile panel, effective profile Abogados + org tier in an Empresa space, org billing gates the org space (`OrgBlockedNotice`), page remount on switch.
+- Every client helper and every server route that owned data by `userId` follows the active space: cases, clients, documents (+ Storage `orgs/{orgId}/…`), folders, conversations (`orgs/{orgId}/conversations`), contracts (+ alerts to the creator), NDA checks, signature requests (providers act for the person; org signature allowance), negotiations, data requests, email assistant, agent tools + RAG, client import, sidebar, notifications (tagged `orgId`).
+- Shared credit pool: org subject `o_{orgId}` (plan grant from org billing / contract; a Medida `monthlyCredits` / `signatureAllowance`), member limit (`member_limit`, enforce only), `/api/credits/balance` shows the active space's pool, daily job syncs orgs.
+- Org templates by membership (`orgs/{id}.templates.nda`); the verified-domain rule stays as the personal-space fallback until MOBIFORWORK is provisioned (C14).
+- Pages: `/empresa/usuarios`, `/empresa/consumo`, `/empresa/invitacion/{token}`; case assignment on Empresa cases.
+- Rules: org helpers + every collection, `orgs`/`members`/`conversations`, org credit reads, `users.orgIds/activeSpace` server-only; Storage `orgs/{orgId}/**` (cross-service rules: grant the Storage service agent Firestore access on first deploy). Indexes: org signature requests, org ledger.
+- Tests: `tests/unit/orgs-core.node.spec.ts` (16), `tests/unit/space-queries.node.spec.ts` (leakage guard), `tests/rules/orgs.rules.spec.ts` (not run — JDK 21), `tests/e2e/empresa-invite.e2e.spec.ts`.
+
+Deferred to the Stripe step (agreed): Empresa self-service checkout (`EMPRESA_SELF_SERVICE`), extra-seat purchase (`STRIPE_PRICE_SEAT_*`), org subscriptions/packs in the webhook. Until then orgs are provisioned by hand (`billing.source = 'manual'`) and extra seats are set by an Avocat admin (`extraSeats`).
+
+Known limits: Microsoft import and DocuSign/Gmail/Outlook connections stay personal (integrations are per person); moving an existing document into an assigned case doesn't copy the case's assignees (re-save assignment); legacy per-document flows (tutela, estudiantes) stay personal.

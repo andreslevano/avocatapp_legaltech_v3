@@ -23,6 +23,11 @@ export function AppAuthProvider({
   );
 }
 
+/** null outside the app shell (test harnesses, public pages). */
+export function useOptionalAppAuth(): AppAuthContextValue | null {
+  return useContext(AppAuthContext);
+}
+
 export function useAppAuth(): AppAuthContextValue {
   const ctx = useContext(AppAuthContext);
   if (!ctx) throw new Error('useAppAuth must be used within AppAuthProvider');

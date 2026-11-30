@@ -14,7 +14,7 @@ import { authAdmin, db } from '@/lib/firebase-admin';
 import { emailConfigured, sendEmail } from '@/lib/email';
 import { hashToken, isTokenShape, newToken } from '@/lib/data-requests/token';
 import {
-  ACCEPT_MESSAGE, canAccept, canChangeMember, canManage, cleanCreditLimit, cleanDomains, domainOf, INVITE_TTL_DAYS, inviteExpiry, inviteState,
+  ACCEPT_MESSAGE, canAccept, recordAllowed, canChangeMember, canManage, cleanCreditLimit, cleanDomains, domainOf, INVITE_TTL_DAYS, inviteExpiry, inviteState,
   isEmail, isOrgTier, isPublicDomain, isValidOrgId, orgOwnerKey, parseSpace, PERSONAL, proposalTargets, ROLES, seatCheck,
   seatsUsed, tierDefaults, TIER_PLAN, type Member, type Org, type OrgLabels, type OrgRole, type OrgScope, type OrgTier, type Space,
 } from './core';
@@ -104,18 +104,9 @@ export async function resolveSpace(uid: string, userDoc?: FirebaseFirestore.Docu
   return { space: PERSONAL, ownerKey: uid, uid, org: null, member: null };
 }
 
-/** May this space's caller read / write a record owned by `ownerKey` (`userId` or `ownerId` field)? */
-export function ownsRecord(ctx: SpaceCtx, rec: { userId?: unknown; ownerId?: unknown; assignees?: unknown } | null | undefined, need: 'read' | 'write' = 'read'): boolean {
-  if (!rec) return false;
-  const key = (rec.userId ?? rec.ownerId) as string | undefined;
-  if (key !== ctx.ownerKey) return false;
-  if (ctx.space.kind === 'personal') return true;
-  const m = ctx.member!;
-  if (need === 'write' && !['owner', 'admin', 'editor'].includes(m.role)) return false;
-  if (m.scope === 'assigned' && !['owner', 'admin'].includes(m.role)) {
-    return Array.isArray(rec.assignees) && (rec.assignees as string[]).includes(ctx.uid);
-  }
-  return true;
+/** May this space's caller read / write a record (`userId` or `ownerId` field)? See recordAllowed (core). */
+export function ownsRecord(ctx: SpaceCtx, rec: { userId?: unknown; ownerId?: unknown; assignees?: unknown; createdBy?: unknown } | null | undefined, need: 'read' | 'write' = 'read'): boolean {
+  return recordAllowed(ctx, rec, need);
 }
 
 export async function setActiveSpace(uid: string, want: Space): Promise<Space> {

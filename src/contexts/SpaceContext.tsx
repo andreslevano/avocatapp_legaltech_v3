@@ -13,6 +13,7 @@ import {
   type Member, type OrgLabels, type OrgScope, type OrgTier, type Space,
 } from '@/lib/orgs/core';
 import { setSpaceRuntime } from '@/lib/space/client';
+import { useOptionalAppAuth } from '@/contexts/AppAuthContext';
 import { creditsChanged } from '@/lib/credits/client';
 
 export interface SpaceOrg {
@@ -109,10 +110,18 @@ export function SpaceProvider({ user, org, member, children }: { user: User; org
   return <SpaceContext.Provider value={value}>{children}</SpaceContext.Provider>;
 }
 
+const noSwitch = async () => { throw new Error('No se puede cambiar de espacio aquí.'); };
+
+/**
+ * The active space. Outside the app shell (component harnesses, isolated renders) it is the personal
+ * space of the signed-in user — exactly the behaviour before organisations existed.
+ */
 export function useSpace(): SpaceValue {
   const ctx = useContext(SpaceContext);
-  if (!ctx) throw new Error('useSpace must be used within SpaceProvider');
-  return ctx;
+  const auth = useOptionalAppAuth();
+  if (ctx) return ctx;
+  const uid = auth?.user?.uid ?? '';
+  return { space: PERSONAL, ownerKey: uid, uid, org: null, member: null, canWrite: true, canManage: false, switchTo: noSwitch, switching: false };
 }
 
 /** For components that may render outside the app shell. */

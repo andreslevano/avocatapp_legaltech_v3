@@ -67,7 +67,6 @@ export default function PanelPage() {
 
   const activeCases   = cases.filter(c => c.status === 'active').length;
   const urgentCases   = cases.filter(c => c.status === 'urgent').length;
-  const closedCases   = cases.filter(c => c.status === 'closed').length;
   const activeClients = clients.filter(c => c.status === 'active').length;
 
   const activeCasesByClientId = cases.reduce<Record<string, number>>((acc, c) => {

@@ -2,8 +2,9 @@ import { expect, test } from '@playwright/test';
 import {
   canAccept, canBill, canChangeMember, canManage, canWrite, cleanCreditLimit, cleanDomains, extraSeatsFor, inviteExpiry, inviteState,
   isOrgOwnerKey, labelFor, memberLimitCheck, orgIdFromKey, orgOwnerKey, ownerKeyOf, parseSpace, proposalTargets, seatCheck, seatLimit,
-  seatsUsed, spaceFields, tierDefaults, visibleTo, type Member,
+  orgAccessFor, recordAllowed, seatsUsed, spaceFields, tierDefaults, visibleTo, type Member,
 } from '@/lib/orgs/core';
+import { aggregateUsage } from '@/lib/orgs/usage';
 import { inviteEmail, joinRequestEmail } from '@/lib/orgs/emails';
 
 const m = (role: Member['role'], extra: Partial<Member> = {}): Member => ({ uid: `u_${role}`, role, scope: 'all', status: 'active', email: `${role}@acme.es`, ...extra });
@@ -131,4 +132,51 @@ test('emails are escaped and say what happens to the personal space', () => {
   expect(e.html).toContain('Acme &amp; Co');
   expect(e.text).toContain('tu espacio personal no cambia');
   expect(joinRequestEmail({ requester: 'luis@acme.es', orgName: 'Acme', link: 'x' }).html).toContain('Nadie entra sin que un administrador lo apruebe');
+});
+
+test('server record check = the rules: same space only, viewers read-only, scope assigned', () => {
+  const personal = { space: { kind: 'personal' as const }, ownerKey: 'ana', uid: 'ana', member: null };
+  const org = (role: Member['role'], scope: Member['scope'] = 'all') => ({ space: { kind: 'org' as const, orgId: 'acme01' }, ownerKey: 'org:acme01', uid: 'ana', member: { role, scope } });
+  // isolation, both ways
+  expect(recordAllowed(personal, { userId: 'ana' })).toBe(true);
+  expect(recordAllowed(personal, { userId: 'org:acme01', orgId: 'acme01', createdBy: 'ana' } as never)).toBe(false);
+  expect(recordAllowed(org('owner'), { userId: 'ana' })).toBe(false);
+  expect(recordAllowed(org('owner'), { userId: 'org:other9' })).toBe(false);
+  expect(recordAllowed(org('editor'), { ownerId: 'org:acme01' }, 'write')).toBe(true);
+  // roles
+  expect(recordAllowed(org('viewer'), { userId: 'org:acme01' })).toBe(true);
+  expect(recordAllowed(org('viewer'), { userId: 'org:acme01' }, 'write')).toBe(false);
+  // scope assigned
+  expect(recordAllowed(org('editor', 'assigned'), { userId: 'org:acme01', assignees: ['luis'] })).toBe(false);
+  expect(recordAllowed(org('editor', 'assigned'), { userId: 'org:acme01', assignees: ['ana'] })).toBe(true);
+  expect(recordAllowed(org('editor', 'assigned'), { userId: 'org:acme01', createdBy: 'ana' })).toBe(true);
+  expect(recordAllowed(org('admin', 'assigned'), { userId: 'org:acme01' })).toBe(true);
+  expect(recordAllowed({ ...org('editor'), member: null }, { userId: 'org:acme01' })).toBe(false);
+  expect(recordAllowed(personal, null)).toBe(false);
+});
+
+test('org access follows the org billing (manual contract, failed payment grace, cancelled)', () => {
+  expect(orgAccessFor({ billing: { status: 'active', source: 'manual' } }).allowed).toBe(true);
+  expect(orgAccessFor({ billing: { status: 'canceled' } })).toEqual({ allowed: false, reason: 'canceled' });
+  expect(orgAccessFor({ billing: { status: 'past_due', pastDueSince: Date.now() - 86_400_000 } }).allowed).toBe(true);
+  expect(orgAccessFor({ billing: { status: 'past_due', pastDueSince: Date.now() - 8 * 86_400_000 } })).toEqual({ allowed: false, reason: 'payment_failed' });
+  expect(orgAccessFor(null).allowed).toBe(false);
+});
+
+test('Consumo de créditos: net usage by member and action (refunds give back, grants ignored)', () => {
+  const r = aggregateUsage([
+    { actorUid: 'ana', action: 'consulta', delta: -1, status: 'charged' },
+    { actorUid: 'ana', action: 'documento', delta: -3, status: 'shadow' },
+    { actorUid: 'luis', action: 'analisis', delta: -5, status: 'charged' },
+    { actorUid: 'luis', action: 'analisis', delta: 5, status: 'refund' },
+    { actorUid: 'luis', action: 'documento', delta: -3, status: 'charged' },
+    { actorUid: 'system', action: 'grant_plan', delta: 2000, status: 'grant' },
+    { actorUid: 'ana', action: 'firma-cupo', delta: 0, status: 'charged' },
+  ]);
+  expect(r.total).toBe(7);
+  expect(r.byMember).toEqual([
+    { uid: 'ana', credits: 4, actions: { consulta: 1, documento: 3 } },
+    { uid: 'luis', credits: 3, actions: { analisis: 0, documento: 3 } },
+  ]);
+  expect(r.byAction).toEqual({ consulta: 1, documento: 6, analisis: 0 });
 });

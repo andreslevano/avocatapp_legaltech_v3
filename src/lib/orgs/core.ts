@@ -267,3 +267,27 @@ export function orgAccessFor(o: { billing?: Record<string, unknown> | null; crea
   const b = o.billing ?? null;
   return accessForUserDoc({ plan: 'Abogados', billing: b, createdAt: o.createdAt ?? null, stripe_customer_id: (b as { customerId?: string } | null)?.customerId ?? null });
 }
+
+// ── Server-side record check (Admin SDK bypasses the rules) ──────────────────
+
+export interface SpaceView { space: Space; ownerKey: string; uid: string; member: Pick<Member, 'role' | 'scope'> | null }
+
+/**
+ * May this caller (in their active space) read / write a record owned by `userId` / `ownerId`? Same rule as
+ * firestore.rules: the record must belong to the active space (personal data is never reachable from an
+ * Empresa space, nor org data from the personal one); viewers don't write; scope 'assigned' needs the
+ * caller in `assignees` or as the creator.
+ */
+export function recordAllowed(ctx: SpaceView, rec: { userId?: unknown; ownerId?: unknown; assignees?: unknown; createdBy?: unknown } | null | undefined, need: 'read' | 'write' = 'read'): boolean {
+  if (!rec) return false;
+  const key = (rec.userId ?? rec.ownerId) as string | undefined;
+  if (key !== ctx.ownerKey) return false;
+  if (ctx.space.kind === 'personal') return true;
+  const m = ctx.member;
+  if (!m) return false;
+  if (need === 'write' && RANK[m.role] < RANK.editor) return false;
+  if (m.scope === 'assigned' && RANK[m.role] < RANK.admin) {
+    return (Array.isArray(rec.assignees) && (rec.assignees as string[]).includes(ctx.uid)) || rec.createdBy === ctx.uid;
+  }
+  return true;
+}
