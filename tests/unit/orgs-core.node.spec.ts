@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test';
 import {
   canAccept, canBill, canChangeMember, canManage, canWrite, cleanCreditLimit, cleanDomains, extraSeatsFor, inviteExpiry, inviteState,
   isOrgOwnerKey, labelFor, memberLimitCheck, orgIdFromKey, orgOwnerKey, ownerKeyOf, parseSpace, proposalTargets, seatCheck, seatLimit,
-  orgAccessFor, recordAllowed, seatsUsed, spaceFields, tierDefaults, visibleTo, type Member,
+  directoryCandidates, orgAccessFor, recordAllowed, seatsUsed, spaceFields, tierDefaults, visibleTo, type Member,
 } from '@/lib/orgs/core';
 import { aggregateUsage } from '@/lib/orgs/usage';
 import { inviteEmail, joinRequestEmail } from '@/lib/orgs/emails';
@@ -179,4 +179,16 @@ test('Consumo de créditos: net usage by member and action (refunds give back, g
     { uid: 'luis', credits: 3, actions: { analisis: 0, documento: 3 } },
   ]);
   expect(r.byAction).toEqual({ consulta: 1, documento: 6, analisis: 0 });
+});
+
+test('domain directory: verified accounts on verified domains, minus members, invited, declined, disabled', () => {
+  const a = (uid: string, email: string, extra: object = {}) => ({ uid, email, name: uid === 'z' ? null : uid.toUpperCase(), emailVerified: true, ...extra });
+  const accounts = [
+    a('felix', 'felix.dia@mobilityforwork.es'), a('ana', 'ana@mobilityforwork.es'), a('luis', 'luis@mobilityforwork.es'),
+    a('unv', 'unv@mobilityforwork.es', { emailVerified: false }), a('off', 'off@mobilityforwork.es', { disabled: true }),
+    a('out', 'out@otra.es'), a('g', 'x@gmail.com'), a('inv', 'inv@mobilityforwork.es'), a('z', 'zoe@mobilityforwork.es'),
+  ];
+  const r = directoryCandidates(accounts, ['mobilityforwork.es', 'gmail.com'], new Set(['felix', 'luis']), new Set(['inv@mobilityforwork.es']));
+  expect(r.map(x => x.uid)).toEqual(['ana', 'z']);
+  expect(directoryCandidates(accounts, [], new Set())).toEqual([]);
 });

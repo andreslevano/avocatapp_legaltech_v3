@@ -14,7 +14,7 @@ import { authAdmin, db } from '@/lib/firebase-admin';
 import { emailConfigured, sendEmail } from '@/lib/email';
 import { hashToken, isTokenShape, newToken } from '@/lib/data-requests/token';
 import {
-  ACCEPT_MESSAGE, canAccept, recordAllowed, canChangeMember, canManage, cleanCreditLimit, cleanDomains, domainOf, INVITE_TTL_DAYS, inviteExpiry, inviteState,
+  ACCEPT_MESSAGE, canAccept, directoryCandidates, recordAllowed, canChangeMember, canManage, cleanCreditLimit, cleanDomains, domainOf, INVITE_TTL_DAYS, inviteExpiry, inviteState,
   isEmail, isOrgTier, isPublicDomain, isValidOrgId, orgOwnerKey, parseSpace, PERSONAL, proposalTargets, ROLES, seatCheck,
   seatsUsed, tierDefaults, TIER_PLAN, type Member, type Org, type OrgLabels, type OrgRole, type OrgScope, type OrgTier, type Space,
 } from './core';
@@ -439,7 +439,8 @@ export async function planProvision(input: ProvisionInput) {
   const now = Date.now();
   const org = {
     name: input.name.trim(), legalName: input.legalName ?? null, taxId: input.taxId ?? null, country: (input.country ?? 'ES').toUpperCase(),
-    planTier: input.planTier, ...defaults, extraSeats, domains, ownerUid: owner.uid, labels: {},
+    // verifiedDomains: checked by Avocat here; the member directory only ever uses these.
+    planTier: input.planTier, ...defaults, extraSeats, domains, verifiedDomains: domains, ownerUid: owner.uid, labels: {},
     monthlyCredits: input.planTier === 'EmpresaMedida' ? (input.monthlyCredits ?? null) : null,
     templates: input.templates ?? {},
     billing: { status: 'active', item: TIER_PLAN[input.planTier], country: (input.country ?? 'ES').toUpperCase(), interval: input.interval ?? 'monthly', anchor: now, source: 'manual' },
@@ -458,3 +459,31 @@ export async function provisionOrg(input: ProvisionInput, adminUid: string) {
 
 /** Days left for an invite (UI). */
 export const daysLeft = (expiresAt: number, now = Date.now()) => Math.max(0, Math.ceil((expiresAt - now) / DAY));
+
+// ── "Personas de tu dominio en Avocat" ───────────────────────────────────────
+
+/**
+ * Owner/admin only: Avocat accounts with a verified email on the org's verified domains that aren't in the
+ * org yet (nor invited, nor declined). Name + email only; joining still needs the person to accept.
+ */
+export async function domainDirectory(orgId: string, actorUid: string) {
+  await requireManager(orgId, actorUid);
+  const verified = ((await orgs().doc(orgId).get()).get('verifiedDomains') as string[] | undefined) ?? [];
+  if (!verified.length) return { domains: [], people: [] };
+  const [mem, inv, declined] = await Promise.all([
+    members(orgId).get(),
+    openInvites(orgId),
+    proposals().where('orgId', '==', orgId).where('status', 'in', ['dismissed', 'declined']).get(),
+  ]);
+  const exclude = new Set<string>([...mem.docs.filter(d => d.get('status') !== 'removed').map(d => d.id), ...declined.docs.map(d => String(d.get('uid')))]);
+  const invited = new Set(inv.map(d => String(d.get('email')).toLowerCase()));
+  const accounts: { uid: string; email: string; name: string | null; emailVerified: boolean; disabled: boolean }[] = [];
+  let token: string | undefined;
+  do {
+    const page = await authAdmin().listUsers(1000, token);
+    for (const u of page.users) if (u.email) accounts.push({ uid: u.uid, email: u.email.toLowerCase(), name: u.displayName ?? null, emailVerified: u.emailVerified, disabled: u.disabled });
+    token = page.pageToken;
+  } while (token && accounts.length < 50_000);
+  const people = directoryCandidates(accounts, verified, exclude, invited).slice(0, 200).map(a => ({ email: a.email, name: a.name }));
+  return { domains: verified, people };
+}

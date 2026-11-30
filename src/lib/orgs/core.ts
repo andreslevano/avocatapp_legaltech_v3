@@ -291,3 +291,19 @@ export function recordAllowed(ctx: SpaceView, rec: { userId?: unknown; ownerId?:
   }
   return true;
 }
+
+// ── "Personas de tu dominio en Avocat" (owner/admin directory) ───────────────
+
+export interface DirectoryAccount { uid: string; email: string; name: string | null; emailVerified: boolean; disabled?: boolean }
+
+/**
+ * Accounts an org admin may see and invite: verified email on one of the org's VERIFIED domains (set by
+ * Avocat at provisioning — never a domain an org admin typed in settings), never a public provider, not
+ * disabled, not already a member / invited, and not someone who declined to join. Sorted by name.
+ */
+export function directoryCandidates(accounts: DirectoryAccount[], verifiedDomains: string[], exclude: Set<string>, excludeEmails: Set<string> = new Set()): DirectoryAccount[] {
+  const allowed = new Set(verifiedDomains.map(d => d.toLowerCase()).filter(d => d && !isPublicDomain(d)));
+  return accounts
+    .filter(a => a.emailVerified && !a.disabled && allowed.has(domainOf(a.email)) && !exclude.has(a.uid) && !excludeEmails.has(a.email.toLowerCase()))
+    .sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, 'es'));
+}

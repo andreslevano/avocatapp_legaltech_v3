@@ -152,6 +152,10 @@ export default function OrgUsersPage() {
               )}
             </section>
 
+            {/* People of the org's verified domains already in Avocat */}
+            <DomainDirectory base={base} headers={headers} canInvite={seats!.canInvite} free={Math.max(0, seats!.limit - seats!.used)}
+              onInvited={async msg => { setNotice(msg); await load(); }} onError={setError} />
+
             {/* Domain requests */}
             {data.proposals.length > 0 && (
               <section aria-labelledby="prop-h" className="bg-surface border border-accent-border rounded-lg p-4 space-y-2">
@@ -265,5 +269,70 @@ function LimitInput({ value, label, disabled, onSave }: { value: number | null; 
       <input type="number" min={0} inputMode="numeric" aria-label={label} value={v} placeholder="Sin límite" onChange={e => setV(e.target.value)} className={`${INPUT} w-28`} />
       {dirty && <Button size="sm" variant="secondary" disabled={disabled} onClick={() => onSave(v.trim() === '' ? null : Number(v))}>Guardar</Button>}
     </div>
+  );
+}
+
+function DomainDirectory({ base, headers, canInvite, free, onInvited, onError }: {
+  base: string; headers: () => Promise<Record<string, string>>; canInvite: boolean; free: number;
+  onInvited: (msg: string) => Promise<void>; onError: (m: string) => void;
+}) {
+  const [data, setData] = useState<{ domains: string[]; people: { email: string; name: string | null }[] } | null>(null);
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState('');
+
+  const load = useCallback(async () => {
+    const res = await fetch(`${base}/directory`, { headers: await headers() });
+    const d = await res.json().catch(() => ({}));
+    if (res.ok) setData(d); else onError(d.error ?? 'No se pudo cargar.');
+  }, [base, headers, onError]);
+  useEffect(() => { if (open && !data) load(); }, [open, data, load]);
+
+  const invite = async (emails: string[]) => {
+    setBusy(emails.length > 1 ? 'all' : emails[0]);
+    let ok = 0; let last = '';
+    for (const email of emails) {
+      const res = await fetch(`${base}/invites`, { method: 'POST', headers: await headers(), body: JSON.stringify({ email, role: 'editor', scope: 'all' }) });
+      if (res.ok) ok++; else { last = (await res.json().catch(() => ({}))).error ?? 'No se pudo invitar.'; break; }
+    }
+    setBusy('');
+    setData(d => d && { ...d, people: d.people.filter(p => !emails.slice(0, ok).includes(p.email)) });
+    if (last) onError(ok ? `${ok} invitaciones enviadas. ${last}` : last);
+    else await onInvited(ok === 1 ? `Invitación enviada a ${emails[0]}.` : `${ok} invitaciones enviadas.`);
+  };
+
+  return (
+    <section aria-labelledby="dir-h" className="bg-surface border border-border rounded-lg p-4 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="dir-h" className="text-h4 text-text-heading">Personas de tu dominio en Avocat</h2>
+        <Button variant="secondary" size="sm" aria-expanded={open} onClick={() => setOpen(o => !o)}>{open ? 'Ocultar' : 'Ver personas'}</Button>
+      </div>
+      <p className="text-caption text-text-muted">
+        Cuentas de Avocat con email verificado de los dominios de tu empresa que aún no están en ella. Al invitarlas reciben un email y se unen solo si aceptan; su espacio personal no cambia.
+      </p>
+      {open && !data && <p className="text-body-sm text-text-muted">Cargando…</p>}
+      {open && data && data.domains.length === 0 && (
+        <p className="text-body-sm text-text-muted">Tu empresa no tiene dominios verificados por Avocat. Escríbenos para añadirlos.</p>
+      )}
+      {open && data && data.domains.length > 0 && data.people.length === 0 && (
+        <p className="text-body-sm text-text-muted">No hay más personas con email de {data.domains.map(d => `@${d}`).join(', ')} en Avocat.</p>
+      )}
+      {open && data && data.people.length > 0 && (
+        <>
+          <ul className="divide-y divide-border border-t border-border">
+            {data.people.map(p => (
+              <li key={p.email} className="py-2 flex flex-wrap items-center gap-2 text-body-sm">
+                <span className="flex-1 min-w-0 truncate text-text">{p.name ? `${p.name} · ` : ''}<span className="text-text-muted">{p.email}</span></span>
+                <Button size="sm" variant="secondary" icon={UserPlus} disabled={!canInvite || !!busy} loading={busy === p.email} onClick={() => invite([p.email])}>Invitar</Button>
+              </li>
+            ))}
+          </ul>
+          {data.people.length > 1 && (
+            <Button size="sm" disabled={!canInvite || !!busy || free === 0} loading={busy === 'all'} onClick={() => invite(data.people.slice(0, free).map(p => p.email))}>
+              {free >= data.people.length ? `Invitar a todos (${data.people.length})` : `Invitar a los primeros ${free} (plazas libres)`}
+            </Button>
+          )}
+        </>
+      )}
+    </section>
   );
 }
