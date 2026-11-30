@@ -36,6 +36,12 @@ export default function CreditBalance({ user }: { user: User }) {
           </p>
         </div>
       )}
+      {c.signatures && c.signatures.allowance !== null && (
+        <p className="mt-1 text-caption text-text-muted">
+          Envíos a firma este mes: {Math.min(c.signatures.used, c.signatures.allowance)} de {c.signatures.allowance}
+          {c.signatures.packs > 0 ? ` · ${c.signatures.packs} de packs` : ''}
+        </p>
+      )}
       {c.nextExpiry && (
         <p className="mt-1 text-caption text-text-muted">{creditsLabel(c.nextExpiry.amount)} de packs o bienvenida caducan el {fmtDate(c.nextExpiry.at)}</p>
       )}

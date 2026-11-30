@@ -35,3 +35,10 @@ test('signup no longer reaches the legacy Particulares (50 €/mes) subscription
   expect(src).not.toMatch(/SUBSCRIPTION_PRICE_IDS|PARTICULARES_LEGACY_BUNDLE|getCheckoutSessionEndpoint/);
   expect(src).toContain("fetch('/api/checkout'");
 });
+
+test('signature pack (D3): one-time price from STRIPE_PRICE_FIRMAS5_<CC>; absent → not sellable', () => {
+  expect(parseCheckout({ item: 'firmas5', country: 'ES' })).toEqual({ item: 'firmas5', country: 'ES', interval: 'monthly' });
+  expect(sessionPlan({ item: 'firmas5', country: 'ES', interval: 'monthly' }, 'u1', {})).toBeNull();
+  const s = sessionPlan({ item: 'firmas5', country: 'ES', interval: 'monthly' }, 'u1', { STRIPE_PRICE_FIRMAS5_ES: 'price_sig' })!;
+  expect(s).toMatchObject({ mode: 'payment', priceId: 'price_sig', metadata: { userId: 'u1', kind: 'signature_pack', planId: 'firmas5', sends: '5' } });
+});

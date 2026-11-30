@@ -2,17 +2,18 @@
 // in), unit tested; the route /api/checkout adds auth and calls Stripe. Price ids come ONLY from env
 // (STRIPE_PRICE_<PLAN>_<CC>_<M|Y>, STRIPE_PRICE_PACK30_<CC>) — never from the client, never invented.
 import {
-  isCountryCode, LADDER, PACK_CREDITS, packEnvName, planById, stripeEnvName,
+  isCountryCode, LADDER, PACK_CREDITS, packEnvName, planById, SIGNATURE, signaturePackEnvName, stripeEnvName,
   type CountryCode, type Interval, type PricingPlanId,
 } from './pricing';
 
-export type CheckoutItem = PricingPlanId | 'pack30';
+/** Plans, the 30-credit pack and the 5-send signature pack (D3). */
+export type CheckoutItem = PricingPlanId | 'pack30' | 'firmas5';
 
 export interface CheckoutRequest { item: CheckoutItem; country: CountryCode; interval: Interval }
 
 export function parseCheckout(body: unknown): CheckoutRequest | null {
   const b = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
-  const item = b.item === 'pack30' || (LADDER as string[]).includes(String(b.item)) ? b.item as CheckoutItem : null;
+  const item = b.item === 'pack30' || b.item === 'firmas5' || (LADDER as string[]).includes(String(b.item)) ? b.item as CheckoutItem : null;
   if (!item || !isCountryCode(b.country)) return null;
   const interval: Interval = b.interval === 'annual' ? 'annual' : 'monthly';
   return { item, country: String(b.country).toUpperCase() as CountryCode, interval };
@@ -34,6 +35,13 @@ export function sessionPlan(req: CheckoutRequest, userId: string, env: Record<st
     return priceId ? {
       mode: 'payment', priceId, trialDays: 0,
       metadata: { userId, kind: 'pack', planId: 'pack30', credits: String(PACK_CREDITS), country: req.country },
+    } : null;
+  }
+  if (req.item === 'firmas5') {
+    const priceId = valid(env[signaturePackEnvName(req.country)]);
+    return priceId ? {
+      mode: 'payment', priceId, trialDays: 0,
+      metadata: { userId, kind: 'signature_pack', planId: 'firmas5', sends: String(SIGNATURE.pack.sends), country: req.country },
     } : null;
   }
   const plan = planById(req.item);

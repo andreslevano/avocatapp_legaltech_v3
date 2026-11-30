@@ -3,6 +3,7 @@
 //   documents/{id}          — signatureRequestId / signatureStatus / lockedAt / kind set here only (D11).
 
 import { randomUUID } from 'crypto';
+import { refundSignature, SignatureQuotaError, useSignatureSend } from '@/lib/credits/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db, storage } from '@/lib/firebase-admin';
 import { buildDocHtml, signingHtmlFromSaved, withSignatureBlocks, type DocMeta } from '@/lib/doc-html';
@@ -33,6 +34,7 @@ const documents = () => db().collection('documents');
 const now = () => new Date().toISOString();
 
 const fail = (message: string, code: string, status: number) => new DocusignApiError(message, code, status);
+
 
 async function ownerMeta(uid: string): Promise<DocMeta> {
   const u = (await db().collection('users').doc(uid).get()).data() ?? {};
@@ -103,12 +105,26 @@ export async function startSignatureRequest(uid: string, input: CreateSignatureI
     throw fail('Por ahora solo se pueden enviar a firma documentos generados en Avocat (Word). Los PDF y archivos subidos llegarán más adelante.', 'unsupported_format', 422);
   }
 
+  // D3: one Firma Avocat send uses the month's allowance, then a signature pack (never credits). Own
+  // DocuSign: free and outside the allowance. Shadow mode counts and never blocks. Refunded below if the
+  // envelope isn't created and recorded.
+  let sigLedger: string | null = null;
+  if (provider.id === 'yousign') {
+    try {
+      sigLedger = (await useSignatureSend({ uid, email: owner.email }, `${input.documentId}_${Date.now()}`, { route: '/api/signatures', docId: input.documentId })).ledgerId;
+    } catch (e) {
+      if (e instanceof SignatureQuotaError) throw fail(e.message, 'signature_quota', 402);
+      console.error('[signatures] allowance check failed (allowed)', (e as Error).message);
+    }
+  }
+  const giveBack = () => (sigLedger ? refundSignature(sigLedger).catch(e => console.error('[signatures] allowance refund failed', (e as Error).message)) : Promise.resolve());
+
   const reqRef = requests().doc();
   const refs = await provider.createAndSend({
     uid, requestId: reqRef.id, owner, html, title: input.title, meta: await ownerMeta(uid),
     markdown: input.markdown ? withSignatureBlocks(input.markdown, names, options.language) : undefined,
     subject: input.subject, message: input.message, signers, cc, signingOrder, options,
-  });
+  }).catch(async e => { await giveBack(); throw e; });
 
   const at = now();
   const plan = planRecipients(signers.length, cc.length, signingOrder);
@@ -148,6 +164,7 @@ export async function startSignatureRequest(uid: string, input: CreateSignatureI
   } catch (err) {
     // Don't leave a live envelope Avocat doesn't know about.
     await provider.abandon(uid, refs, 'Error interno al registrar la solicitud').catch(() => {});
+    await giveBack();
     throw err;
   }
 

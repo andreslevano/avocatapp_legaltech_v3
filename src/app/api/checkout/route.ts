@@ -23,8 +23,13 @@ export async function POST(req: NextRequest) {
   if (!key) return NextResponse.json({ available: false });
 
   const user = (await db().collection('users').doc(caller.uid).get()).data() ?? {};
+  // D4: the Estudiante plan is sold only after the student status is verified (/verificacion-estudiante).
+  if (parsed.item === 'estudiante' && (user.studentVerification as { status?: string } | undefined)?.status !== 'verified') {
+    return NextResponse.json({ error: 'Verifica primero que eres estudiante.', code: 'student_verification_required', redirect: '/verificacion-estudiante' }, { status: 403 });
+  }
   const origin = req.headers.get('origin') || process.env.NEXT_PUBLIC_APP_URL || 'https://avocatapp.com';
-  const stored = parsed.item === 'pack30' ? (user.plan as keyof typeof PLAN_DASHBOARDS | undefined) : planById(parsed.item).stored;
+  const oneTime = parsed.item === 'pack30' || parsed.item === 'firmas5';
+  const stored = oneTime ? (user.plan as keyof typeof PLAN_DASHBOARDS | undefined) : planById(parsed.item as Exclude<typeof parsed.item, "pack30" | "firmas5">).stored;
   const landing = (stored && PLAN_DASHBOARDS[stored]) || '/agent';
   const stripe = new Stripe(key, { apiVersion: '2023-10-16' });
 

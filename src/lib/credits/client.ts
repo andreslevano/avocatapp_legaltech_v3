@@ -18,7 +18,7 @@ export const creditHeaders = (key: string): Record<string, string> => ({ 'Idempo
 const OUT_EVENT = 'avocat:out-of-credits';
 const CHANGED_EVENT = 'avocat:credits-changed';
 
-export interface OutOfCredits { balance: number | null; cost: number | null; message?: string }
+export interface OutOfCredits { balance: number | null; cost: number | null; message?: string; kind?: 'credits' | 'signatures' }
 
 /** Opens the "sin créditos" sheet (mounted once in AppShellClient). */
 export function showOutOfCredits(info: OutOfCredits) {
@@ -42,8 +42,9 @@ export function creditsChanged() {
 export async function handleOutOfCredits(res: Response): Promise<boolean> {
   if (res.status !== 402) { if (res.ok) creditsChanged(); return false; }
   const body = await res.clone().json().catch(() => ({})) as { code?: string; balance?: number; cost?: number; error?: string };
+  if (body.code === 'signature_quota') { showOutOfCredits({ kind: 'signatures', balance: null, cost: null, message: body.error }); return true; }
   if (body.code !== 'insufficient_credits') return false;
-  showOutOfCredits({ balance: body.balance ?? null, cost: body.cost ?? null, message: body.error });
+  showOutOfCredits({ kind: 'credits', balance: body.balance ?? null, cost: body.cost ?? null, message: body.error });
   return true;
 }
 
@@ -66,6 +67,10 @@ export interface CreditsState extends Partial<CreditsView> {
   visible: boolean;
   mode?: 'off' | 'shadow' | 'enforce';
   packAvailable?: boolean;
+  signaturePackAvailable?: boolean;
+  country?: string;
+  /** Firma Avocat sends this period (D3). */
+  signatures?: { allowance: number | null; used: number; packs: number };
   loading: boolean;
 }
 

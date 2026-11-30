@@ -1,6 +1,7 @@
 'use client';
 
 import type { User } from 'firebase/auth';
+import { handleOutOfCredits } from '@/lib/credits/client';
 import { collection, doc, limit, onSnapshot, orderBy, query, where, type Firestore } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import type { CreateSignatureInput, FocusedViewInfo, SignatureRecipient, SignatureRequest, SignatureStatus, SigningTarget } from './types';
@@ -16,6 +17,7 @@ async function post<T>(user: User, path: string, body: unknown, method = 'POST')
     headers: { Authorization: `Bearer ${idToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
+  if (res.status === 402) await handleOutOfCredits(res);
   const data = await res.json().catch(() => ({})) as T & { error?: string; code?: string; requestId?: string };
   if (!res.ok) throw new SignatureClientError(data.error ?? 'Error inesperado', data.code ?? 'error', data.requestId);
   return data;
