@@ -12,7 +12,6 @@ import { getUserDocuments, getDocumentById, type DocumentRecord } from '@/lib/st
 import { saveAnalysisDocument } from '@/lib/agent-export';
 import { useDocBranding } from '@/hooks/useDocBranding';
 import { getCases, type CaseDoc } from '@/lib/firestore';
-import type { OcrPdfProgress } from '@/lib/ocr-pdf-client';
 import { FileTypeIcon } from '@/components/ui/FileTypeIcon';
 
 interface AnalisisResult {
@@ -65,7 +64,7 @@ async function extractText(file: File): Promise<string> {
     const t = await extractPdfTextLayer(file);
     if (usefulChars(t) >= MIN_USEFUL_CHARS) return t;
     const { extractTextFromPdfWithOcr } = await import('@/lib/ocr-pdf-client');
-    return extractTextFromPdfWithOcr(file, (_p: OcrPdfProgress) => {});
+    return extractTextFromPdfWithOcr(file, () => {});
   }
   if (nameLc.endsWith('.docx')) return extractDocxText(file);
   throw new Error('Formato no soportado. Usa PDF, DOCX o TXT.');
@@ -104,7 +103,7 @@ function AnalisisPageContent() {
   const docId = searchParams?.get('docId') ?? null;
 
   // Source selection
-  const [selectedFile, setSelectedFile]   = useState<File | null>(null);
+  const [, setSelectedFile]   = useState<File | null>(null);
   const [selectedName, setSelectedName]   = useState('');
   const [extractedText, setExtractedText] = useState('');
   const [extracting, setExtracting]       = useState(false);

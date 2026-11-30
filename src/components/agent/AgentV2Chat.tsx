@@ -205,7 +205,7 @@ export default function AgentV2Chat({ user, userDoc, caseId }: AgentV2ChatProps)
             <div>
               <p className="text-body-sm font-sans font-semibold text-text">Agente jurídico con herramientas</p>
               <p className="text-caption text-text-muted mt-1 max-w-xs leading-relaxed">
-                Puedo buscar tus casos y documentos en Firestore. Prueba: "¿Cuáles son mis casos activos?"
+                Puedo buscar tus casos y documentos en Firestore. Prueba: «¿Cuáles son mis casos activos?»
               </p>
             </div>
             <div className="flex flex-wrap gap-2 justify-center mt-2">

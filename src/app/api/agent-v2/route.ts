@@ -251,7 +251,7 @@ async function executeTool(
             .filter(d => d.userId === uid)
             .filter(d => !caseFilter || d.caseId === caseFilter)
             .slice(0, 5)
-            .map(({ userId: _u, ...rest }) => rest);
+            .map(({ userId, ...rest }) => { void userId; return rest; });
 
           return results.length > 0
             ? results

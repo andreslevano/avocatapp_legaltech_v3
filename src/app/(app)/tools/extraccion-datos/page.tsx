@@ -10,7 +10,6 @@ import CostLabel from '@/components/credits/CostLabel';
 import { getUserDocuments, type DocumentRecord } from '@/lib/storage-client';
 import { saveAnalysisDocument } from '@/lib/agent-export';
 import { useDocBranding } from '@/hooks/useDocBranding';
-import type { OcrPdfProgress } from '@/lib/ocr-pdf-client';
 
 interface ExtractedField { key: string; value: string; }
 interface ExtractionResult {
@@ -62,7 +61,7 @@ async function extractFileText(file: File): Promise<string> {
     const t = await extractPdfTextLayer(file);
     if (usefulChars(t) >= MIN_USEFUL_CHARS) return t;
     const { extractTextFromPdfWithOcr } = await import('@/lib/ocr-pdf-client');
-    return extractTextFromPdfWithOcr(file, (_p: OcrPdfProgress) => {});
+    return extractTextFromPdfWithOcr(file, () => {});
   }
   if (nameLc.endsWith('.docx')) return extractDocxText(file);
   return '';
