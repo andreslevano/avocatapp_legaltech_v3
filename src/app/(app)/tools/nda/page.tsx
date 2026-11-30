@@ -28,6 +28,7 @@ import { linkRequestDocument, readRequestParams } from '@/lib/data-requests/clie
 import { stashDraft } from '@/lib/negotiations/client';
 import { Handshake } from 'lucide-react';
 import { consumeInBrowser, creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
+import CostLabel from '@/components/credits/CostLabel';
 
 type Tipo = 'unilateral' | 'bilateral';
 type Lang = 'es' | 'en';
@@ -677,11 +678,11 @@ export default function NdaPage() {
                 {orgTpl && (
                   <Button variant="secondary" size="md" loading={draftBusy} disabled={generating}
                     onClick={handleGenerateDraft} title="La otra parte revisa el borrador cláusula a cláusula antes de firmar">
-                    Generar borrador para negociar
+                    Generar borrador para negociar<CostLabel action="documento" />
                   </Button>
                 )}
                 <Button variant="accent" size="md" loading={generating} disabled={draftBusy} onClick={orgTpl ? handleGenerateFromTemplate : handleGenerate}>
-                  {orgTpl ? 'Generar NDA (plantilla validada)' : 'Generar NDA'}
+                  {orgTpl ? 'Generar NDA (plantilla validada)' : 'Generar NDA'}<CostLabel action="documento" />
                 </Button>
               </div>
             </div>

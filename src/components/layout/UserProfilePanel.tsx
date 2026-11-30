@@ -12,6 +12,7 @@ import { useAppAuth } from '@/contexts/AppAuthContext';
 import { canUseContracts } from '@/lib/contracts/config';
 import { X } from 'lucide-react';
 import ThemeSwitch from '@/components/settings/ThemeSwitch';
+import CreditBalance from '@/components/credits/CreditBalance';
 
 // ── Plan metadata ──────────────────────────────────────────────────
 
@@ -178,6 +179,9 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
           <p className="text-caption text-text-muted leading-snug">{planMeta.desc}</p>
         </div>
       )}
+
+      {/* ── Créditos (only when shown: CREDITS_MODE=enforce or CREDITS_UI=on) ── */}
+      <CreditBalance user={user} />
 
       {/* ── País ── */}
       <div className="px-4 pb-3 border-b border-border">

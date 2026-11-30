@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/Button';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
+import CostLabel from '@/components/credits/CostLabel';
 import { getUserDocuments, getDocumentById, type DocumentRecord } from '@/lib/storage-client';
 import { saveAnalysisDocument } from '@/lib/agent-export';
 import { useDocBranding } from '@/hooks/useDocBranding';
@@ -331,7 +332,7 @@ function AnalisisPageContent() {
                   </div>
                 </div>
                 <Button variant="accent" size="md" loading={analyzing} onClick={handleAnalyze}>
-                  Analizar
+                  Analizar<CostLabel action="analisis" />
                 </Button>
               </div>
             )}

@@ -9,6 +9,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import type { User } from 'firebase/auth';
 import { handleOutOfCredits } from '@/lib/credits/client';
+import CostLabel from '@/components/credits/CostLabel';
 import {
   AlertTriangle, CalendarClock, Check, Copy, FileText, Link2, ListChecks, Mail, Paperclip, Search, Sparkles, UserPlus,
 } from 'lucide-react';
@@ -216,7 +217,7 @@ export default function EmailAssistant({ user, plan, provider, account, cases, o
               <button className="text-caption text-text-muted hover:underline" onClick={() => setPicked(new Set())}>Ninguno</button>
               <span className="ml-auto">
                 <Button variant="primary" size="sm" loading={analyzing} disabled={!nPicked} onClick={analyze}>
-                  <Sparkles size={16} aria-hidden /> Analizar selección
+                  <Sparkles size={16} aria-hidden /> Analizar selección<CostLabel action="email-resumen" />
                 </Button>
               </span>
             </div>
@@ -533,7 +534,7 @@ function ReplyDraft({ provider, user, ids, summary, setError }: { provider: Emai
             <textarea id="ea-instr" rows={2} className={`${INPUT} resize-y`} value={instructions} onChange={e => setInstructions(e.target.value)}
               placeholder="Ej.: Agradecer, confirmar la reunión del jueves y pedir la propuesta económica" />
           </div>
-          <Button variant="secondary" size="sm" loading={busy} onClick={run}>{draft ? 'Redactar de nuevo' : 'Redactar borrador'}</Button>
+          <Button variant="secondary" size="sm" loading={busy} onClick={run}>{draft ? 'Redactar de nuevo' : 'Redactar borrador'}<CostLabel action="email-respuesta" /></Button>
           {draft && (
             <div className="space-y-2">
               {draft.subject && <p className="text-caption text-text-muted">Asunto: <span className="text-text">{draft.subject}</span></p>}

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/Button';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
+import CostLabel from '@/components/credits/CostLabel';
 import { getUserDocuments, type DocumentRecord } from '@/lib/storage-client';
 import { saveAnalysisDocument } from '@/lib/agent-export';
 import { useDocBranding } from '@/hooks/useDocBranding';
@@ -289,7 +290,7 @@ ${text.slice(0, 12000)}`;
 
             <div className="mt-4 flex justify-end">
               <Button variant="accent" size="md" loading={extracting} disabled={!files.length} onClick={handleExtract}>
-                {`Extraer datos${files.length > 1 ? ` (${files.length} archivos)` : ''}`}
+                {`Extraer datos${files.length > 1 ? ` (${files.length} archivos)` : ''}`}<CostLabel action="extraccion" suffix={files.length > 1 ? ' por documento' : ''} />
               </Button>
             </div>
           </div>

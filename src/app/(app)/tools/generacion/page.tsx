@@ -14,6 +14,7 @@ import { useAppAuth } from '@/contexts/AppAuthContext';
 import { saveAnalysisDocument, downloadAsWord, downloadAsPdf } from '@/lib/agent-export';
 import { useDocBranding } from '@/hooks/useDocBranding';
 import { creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
+import CostLabel from '@/components/credits/CostLabel';
 import SignAndSendButton from '@/components/signatures/SignAndSendButton';
 import { getUserDocuments, type DocumentRecord } from '@/lib/storage-client';
 import { orgNdaTemplateFor } from '@/lib/org-templates';
@@ -647,7 +648,7 @@ export default function GeneracionPage() {
                       disabled={validation.status === 'incomplete'}
                       onClick={handleGenerate}
                     >
-                      Generar documento
+                      Generar documento<CostLabel action="documento" />
                     </Button>
                   </div>
                   )}

@@ -28,6 +28,7 @@ import { clientToColaborador } from '@/lib/data-requests/core';
 import { linkRequestDocument, readRequestParams } from '@/lib/data-requests/client';
 import type { Currency } from '@/lib/org-templates/spanish-numbers';
 import { consumeInBrowser, newActionKey } from '@/lib/credits/client';
+import CostLabel from '@/components/credits/CostLabel';
 
 const INPUT = 'w-full bg-bg border border-border rounded-lg px-3 py-2.5 text-small font-sans text-text  focus:border-accent-border';
 const LABEL = 'block text-label font-sans font-semibold uppercase tracking-widest text-text-muted mb-1.5';
@@ -393,7 +394,7 @@ export default function ServicesContractPage() {
             {notice && <p className="text-caption text-warning-text">{notice}</p>}
             <div className="flex items-center justify-between">
               <p className="text-caption text-text-muted">El contrato se guardará automáticamente en tus documentos (Word y PDF).</p>
-              <Button variant="accent" size="md" loading={generating} onClick={generate}>Generar contrato</Button>
+              <Button variant="accent" size="md" loading={generating} onClick={generate}>Generar contrato<CostLabel action="documento" /></Button>
             </div>
           </div>
 

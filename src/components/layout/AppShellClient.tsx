@@ -19,6 +19,8 @@ import { ImportJobsProvider } from '@/contexts/ImportJobsContext';
 import PreviewVerifyBanner from '@/components/layout/PreviewVerifyBanner';
 import { UiThemeProvider, useShellTheme } from '@/contexts/UiThemeContext';
 import PaymentGraceBanner from '@/components/billing/PaymentGraceBanner';
+import FairUseBanner from '@/components/credits/FairUseBanner';
+import OutOfCreditsSheet from '@/components/credits/OutOfCreditsSheet';
 import { accessForUserDoc } from '@/lib/billing/access';
 import { isPilotUser } from '@/lib/pilot-users';
 
@@ -130,12 +132,14 @@ export default function AppShellClient({ children }: AppShellClientProps) {
             <main className="flex-1 overflow-auto flex flex-col min-w-0 pb-16 md:pb-0">
               <PreviewVerifyBanner />
               <PaymentGraceBanner userDoc={userDoc} />
+              <FairUseBanner user={user} />
               {children}
             </main>
           </div>
           <SignatureNotifier />
           <FocusedSigningHost />
           <YousignSigningHost />
+          <OutOfCreditsSheet user={user} />
           </ImportJobsProvider>
         </DocumentsWorkspaceProvider>
       </SidebarProvider>
