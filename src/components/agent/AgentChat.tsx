@@ -268,8 +268,9 @@ export default function AgentChat({ user, userDoc, caseContext, caseDocuments = 
         // Auto-save legal documents to Firebase Storage
         if (isLegalDocument(accumulated)) {
           try {
-            const { blob, filename } = buildWordBlob(accumulated, undefined, undefined, undefined, brandRef.current.word);
-            const pdfBlobResult = await buildPdfBlob(accumulated, filename.replace(/\.[^.]+$/, ''), undefined, undefined, brandRef.current.pdf).catch(() => null);
+            const academic = userDoc.plan === 'Estudiantes'; // D4: "Uso académico" mark
+            const { blob, filename } = buildWordBlob(accumulated, undefined, undefined, undefined, brandRef.current.word, { academic });
+            const pdfBlobResult = await buildPdfBlob(accumulated, filename.replace(/\.[^.]+$/, ''), undefined, undefined, brandRef.current.pdf, { academic }).catch(() => null);
             const record = await saveDocumentToStorage({
               userId: user.uid,
               plan: userDoc.plan ?? '',

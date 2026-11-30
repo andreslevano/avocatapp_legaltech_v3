@@ -33,10 +33,10 @@ export function extractDocTitle(content: string): string {
 
 export async function buildPdfBlob(
   content: string, title?: string, signatureUrl?: string, meta?: DocMeta, branding?: ResolvedBranding,
-  opts?: { draft?: boolean },
+  opts?: { draft?: boolean; academic?: boolean },
 ): Promise<{ blob: Blob; filename: string }> {
   const docTitle = title ?? extractDocTitle(content);
-  const html = buildDocHtml(content, docTitle, signatureUrl, meta, { branding, draft: opts?.draft });
+  const html = buildDocHtml(content, docTitle, signatureUrl, meta, { branding, draft: opts?.draft, academic: opts?.academic });
   return buildPdfBlobFromHtml(html, docTitle, branding);
 }
 
@@ -192,10 +192,10 @@ function blankRows(canvas: HTMLCanvasElement, x0: number, x1: number, ratio: num
 
 export function buildWordBlob(
   content: string, title?: string, signatureUrl?: string, meta?: DocMeta, branding?: ResolvedBranding,
-  opts?: { draft?: boolean },
+  opts?: { draft?: boolean; academic?: boolean },
 ): { blob: Blob; filename: string } {
   const docTitle = title ?? extractDocTitle(content);
-  const html = buildDocHtml(content, docTitle, signatureUrl, meta, { branding, draft: opts?.draft });
+  const html = buildDocHtml(content, docTitle, signatureUrl, meta, { branding, draft: opts?.draft, academic: opts?.academic });
   const blob = new Blob(['﻿' + html], { type: 'application/msword' });
   return { blob, filename: `${sanitizeFilename(docTitle)}.doc` };
 }
@@ -223,11 +223,13 @@ export async function saveAnalysisDocument(params: {
   pdfBranding?: ResolvedBranding;
 }): Promise<import('@/lib/storage-client').DocumentRecord> {
   const { content, title, userId, plan, caseId, branding, pdfBranding } = params;
-  const { blob: wordBlob, filename: wordFilename } = buildWordBlob(content, title, undefined, undefined, branding);
+  // D4: everything an Estudiante account saves carries the "Uso académico" mark.
+  const academic = plan === 'Estudiantes';
+  const { blob: wordBlob, filename: wordFilename } = buildWordBlob(content, title, undefined, undefined, branding, { academic });
   const { saveDocumentToStorage } = await import('@/lib/storage-client');
   let pdfBlob: Blob | undefined;
   try {
-    const r = await buildPdfBlob(content, title, undefined, undefined, pdfBranding ?? branding);
+    const r = await buildPdfBlob(content, title, undefined, undefined, pdfBranding ?? branding, { academic });
     pdfBlob = r.blob;
   } catch { /* pdf generation optional */ }
   return saveDocumentToStorage({

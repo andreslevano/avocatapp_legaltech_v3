@@ -6,6 +6,7 @@ import { parseCheckout, sessionPlan } from '@/lib/checkout';
 import { PLAN_DASHBOARDS } from '@/lib/plans';
 import { planById } from '@/lib/pricing';
 import { markCheckoutPending } from '@/lib/billing/server';
+import { canBuyStudentPlan, type StudentStatus } from '@/lib/students/verification';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest) {
 
   const user = (await db().collection('users').doc(caller.uid).get()).data() ?? {};
   // D4: the Estudiante plan is sold only after the student status is verified (/verificacion-estudiante).
-  if (parsed.item === 'estudiante' && (user.studentVerification as { status?: string } | undefined)?.status !== 'verified') {
+  if (parsed.item === 'estudiante' && !canBuyStudentPlan(user.studentVerification as { status: StudentStatus } | undefined)) {
     return NextResponse.json({ error: 'Verifica primero que eres estudiante.', code: 'student_verification_required', redirect: '/verificacion-estudiante' }, { status: 403 });
   }
   const origin = req.headers.get('origin') || process.env.NEXT_PUBLIC_APP_URL || 'https://avocatapp.com';

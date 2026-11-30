@@ -253,7 +253,25 @@ export interface BuildDocOptions {
   branding?: ResolvedBranding;
   /** NDA negotiation draft: "BORRADOR — NO FIRMAR" banner at the top and on every Word page footer. */
   draft?: boolean;
+  /** Estudiante plan (D4): "Uso académico" line at the top and on every Word page footer. */
+  academic?: boolean;
 }
+
+export const ACADEMIC_MARK = 'USO ACADÉMICO — NO VÁLIDO PARA PRESENTAR';
+const ACADEMIC_MARK_HTML = 'USO ACAD&Eacute;MICO &mdash; NO V&Aacute;LIDO PARA PRESENTAR';
+
+/** Estudiante documents (D4): a quiet top line and the Word footer, so they can't pass as real filings. */
+function markAcademic(html: string): string {
+  const line = `<p class="doc-academic" style="text-indent:0;text-align:center;border:1pt solid #6b6b6b;color:#4a4a4a;font-family:Arial,Helvetica,sans-serif;font-weight:bold;font-size:10pt;letter-spacing:1pt;padding:4pt;margin:0 0 14pt">${ACADEMIC_MARK_HTML}</p>`;
+  return html
+    .replace('<div class="WordSection1">', `<div class="WordSection1">\n  ${line}`)
+    .replace(/(<div style="mso-element:footer" id="f1"><p class="MsoFooter"[^>]*>)/, `$1<b>${ACADEMIC_MARK_HTML}</b> &middot; `);
+}
+
+const marks = (html: string, opts?: BuildDocOptions) => {
+  const d = opts?.draft ? markDraft(html) : html;
+  return opts?.academic ? markAcademic(d) : d;
+};
 
 export const DRAFT_MARK = 'BORRADOR — NO FIRMAR';
 const DRAFT_MARK_HTML = 'BORRADOR &mdash; NO FIRMAR';
@@ -336,7 +354,7 @@ export function buildDocHtml(
 
   const html = legacyHtml(safeTitle, authorName, authorNif, date, bodyHtml);
   const b = opts?.branding;
-  if (!b || b.isDefault) return opts?.draft ? markDraft(html) : html;
+  if (!b || b.isDefault) return marks(html, opts);
 
   // Branded: same base document + override styles + table header (renders in Word, html2canvas, DocuSign).
   const fontHref = googleFontsHref(b.font);
@@ -344,7 +362,7 @@ export function buildDocHtml(
   const branded = html
     .replace('</head>', head)
     .replace(/  <div class="doc-header">[\s\S]*?\n  <\/div>\n/, `  ${brandedHeader(b, authorName, authorNif, date)}\n`);
-  return opts?.draft ? markDraft(branded) : branded;
+  return marks(branded, opts);
 }
 
 function legacyHtml(safeTitle: string, authorName: string, authorNif: string, date: string, bodyHtml: string): string {

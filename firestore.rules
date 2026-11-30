@@ -43,13 +43,13 @@ service cloud.firestore {
       // change later: it decides whether an account predates payment enforcement (src/lib/billing).
       allow create: if request.auth != null && request.auth.uid == userId
         && !('integrations' in request.resource.data)
-        && !request.resource.data.keys().hasAny(['creditos_disponibles', 'creditos_consumidos', 'stripe_customer_id', 'planTier', 'welcomeCreditsGranted', 'billing'])
+        && !request.resource.data.keys().hasAny(['creditos_disponibles', 'creditos_consumidos', 'stripe_customer_id', 'planTier', 'welcomeCreditsGranted', 'billing', 'studentVerification'])
         && request.resource.data.createdAt == request.time
         && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false)
         && (!('branding' in request.resource.data) || validBranding(request.resource.data.branding, userId));
       allow update: if request.auth != null && request.auth.uid == userId
         && !request.resource.data.diff(resource.data).affectedKeys()
-            .hasAny(['creditos_disponibles', 'creditos_consumidos', 'stripe_customer_id', 'integrations', 'isAdmin', 'planTier', 'welcomeCreditsGranted', 'billing', 'createdAt'])
+            .hasAny(['creditos_disponibles', 'creditos_consumidos', 'stripe_customer_id', 'integrations', 'isAdmin', 'planTier', 'welcomeCreditsGranted', 'billing', 'createdAt', 'studentVerification'])
         && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['branding'])
             || validBranding(request.resource.data.branding, userId));
     }
@@ -107,16 +107,22 @@ service cloud.firestore {
       allow read: if request.auth != null && request.auth.uid == userId;
     }
 
+    // Estudiante plan is academic only (D4): no cases or clients.
+    function notStudent() {
+      let u = /databases/$(database)/documents/users/$(request.auth.uid);
+      return !exists(u) || get(u).data.get('plan', '') != 'Estudiantes';
+    }
+
     // cases: owned by the userId field
     match /cases/{caseId} {
       allow read, update, delete: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid && notStudent();
     }
 
     // clients: owned by the userId field
     match /clients/{clientId} {
       allow read, update, delete: if request.auth != null && resource.data.userId == request.auth.uid;
-      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid && notStudent();
     }
 
     // users/{uid}/conversations: AI agent history (written by /api/agent-v2 with the Admin SDK).
