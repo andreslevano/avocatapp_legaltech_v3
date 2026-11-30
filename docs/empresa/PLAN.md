@@ -317,3 +317,21 @@ Changes to this plan made while building it:
 - **Lint:** `.eslintignore` excludes the local `* 2.*` copies and the disabled trees (nothing deleted — they're untracked local files); errors in files touched by phase 1 fixed. Full `npm run lint` still reports 92 pre-existing errors in untouched files.
 
 Before switching to `enforce` (your call, not part of phase 1): phase 2 grants (packs, renewals, legacy Autoservicio subscribers), run the migration, Pack 30 Stripe price.
+
+---
+
+## Phase 2 — status (branch `feat/empresa-p2-billing`, 30 Nov 2026)
+
+Done:
+- **Grants from billing (D2):** the webhook records the subscription's plan, Empresa tier, country, interval and anchor on `users.billing`. Credits are computed from that state by the app (`syncAccount`): anniversary periods for monthly and annual plans (12 monthly grants, never 12 at once), granted only while `active`/`trialing`; `past_due` keeps the allowance but gets no new grant; cancelled → no grants. Re-anchoring on subscribe closes the lazy calendar month. Triggers: immediate `POST /api/cron/credits {uid}` from the webhook + `creditsDaily` (03:20 Madrid). Lazy grants at charge time stay as a safety net.
+- **Packs:** `pack30` / `firmas5` checkouts → durable `credit_grants_inbox/{planId_session}` (server-only) → buckets / signature packs (12 months).
+- **Legacy fixes in the webhook:** the 100-credit Autoservicio grant now applies only to legacy subscriptions (a v4 Particular got +100 legacy credits; any renewing Abogado got +100 too).
+- **Signatures (D3):** monthly allowance per plan (LATAM ⌊ES/2⌋, min 1), then signature packs; counted on Yousign sends only (own DocuSign free); refunded if the envelope isn't created; 402 `signature_quota` → pack sheet. The 20-credit extra send is gone from the catalogue, /precios and the FAQ.
+- **Estudiante (D4):** 60 credits; checkout gate (`studentVerification`, server-only) — instant for a verified university login email, else manual review in `/admin/estudiantes`; rules block cases/clients for Estudiantes; "Uso académico" mark on Word/PDF saved from an Estudiante account. Signatures were already Abogados-only.
+- **D5:** checkout already uses `STRIPE_PRICE_ABOGADO_ES_M/Y`; the 69 € display is behind `NEXT_PUBLIC_ABOGADO_ES_V4`; `scripts/billing/list-abogado-75.ts` is read-only (no apply mode — C9 needs customer notice).
+- **D6:** seats (3→6 at +59 €, 10→20 at +49 €, no credits), /precios row and the "a partir de 7 usuarios te conviene Negocio" FAQ, computed from the catalogue. Seat purchase is phase 3.
+
+Changes to the plan:
+- Grants are **state-based** (recomputed from `users.billing`), not event-based: a lost webhook can't lose credits — the daily job recovers it.
+- The legacy Estudiantes per-document flow (`tools/estudiantes`, Cloud Function generation) is untouched and its PDFs don't carry the academic mark yet; it goes away when the 60-credit plan is sold.
+- Rules tests for students (`tests/rules/students.rules.spec.ts`) written, not run (JDK 17).
