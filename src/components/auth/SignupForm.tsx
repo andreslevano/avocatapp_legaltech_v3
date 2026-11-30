@@ -186,8 +186,10 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
               headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
               body: JSON.stringify({ item: plan.id, country: pricingCountry, interval }),
             });
-            const data = await res.json().catch(() => ({})) as { url?: string; available?: boolean };
+            const data = await res.json().catch(() => ({})) as { url?: string; available?: boolean; code?: string; redirect?: string };
             if (data.url) { window.location.href = data.url; return; }
+            // D4: the Estudiante plan needs a verified student status first.
+            if (data.code === 'student_verification_required') { router.push('/verificacion-estudiante'); return; }
             if (data.available === false && plan.profile === 'empresa') {
               router.push(`/contacto?motivo=empresa&plan=${plan.id}&pais=${pricingCountry.toLowerCase()}`);
               return;

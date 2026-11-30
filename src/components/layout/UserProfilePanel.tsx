@@ -10,7 +10,7 @@ import { auth, db } from '@/lib/firebase';
 import type { UserPlan } from '@/lib/auth';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { canUseContracts } from '@/lib/contracts/config';
-import { Coins, X } from 'lucide-react';
+import { Coins, GraduationCap, X } from 'lucide-react';
 import ThemeSwitch from '@/components/settings/ThemeSwitch';
 import CreditBalance from '@/components/credits/CreditBalance';
 
@@ -243,6 +243,17 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
           Ver perfil completo
         </Link>
 
+        {userDoc.plan === 'Estudiantes' && (
+          <Link
+            href="/verificacion-estudiante"
+            onClick={onClose}
+            className="flex items-center gap-3 px-3 py-2 rounded-lg text-caption font-sans text-text hover:text-text-heading hover:bg-surface-muted transition-colors"
+          >
+            <GraduationCap size={16} aria-hidden className="flex-shrink-0" />
+            Verificación de estudiante
+          </Link>
+        )}
+
         {canUseContracts(userDoc.plan, user) && (
           <Link
             href="/legal-changes"
@@ -277,6 +288,17 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
           >
             <Coins size={16} aria-hidden className="flex-shrink-0" />
             Consumo de créditos <span className="ml-auto text-label uppercase tracking-widest text-text-muted">Admin</span>
+          </Link>
+        )}
+
+        {(userDoc as unknown as { isAdmin?: boolean }).isAdmin === true && (
+          <Link
+            href="/admin/estudiantes"
+            onClick={onClose}
+            className="flex items-center gap-3 px-3 py-2 rounded-lg text-caption font-sans text-text hover:text-text-heading hover:bg-surface-muted transition-colors"
+          >
+            <GraduationCap size={16} aria-hidden className="flex-shrink-0" />
+            Verificar estudiantes <span className="ml-auto text-label uppercase tracking-widest text-text-muted">Admin</span>
           </Link>
         )}
 
