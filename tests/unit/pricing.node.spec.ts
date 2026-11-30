@@ -62,7 +62,7 @@ test('estimator: deterministic recommendation', () => {
   expect(estimate({ consultas: 10, documentos: 0, analisis: 0, personas: 2 }).planId).toBe('empresa-inicial');
   expect(estimate({ consultas: 10, documentos: 0, analisis: 0, personas: 5 }).planId).toBe('empresa-negocio');
   expect(estimate({ consultas: 10, documentos: 0, analisis: 0, personas: 30 }).planId).toBe('empresa-medida');
-  expect(estimate({ consultas: 50, documentos: 10, analisis: 0, personas: 1, estudiante: true }).planId).toBe('estudiante');
+  expect(estimate({ consultas: 30, documentos: 10, analisis: 0, personas: 1, estudiante: true }).planId).toBe('estudiante'); // 60 credits (D4)
   expect(estimate({ consultas: -5, documentos: NaN, analisis: 1e12, personas: 0 }).credits).toBe(500_000);
   expect(creditEquivalents(600)).toEqual({ consultas: 600, documentos: 200 });
 });

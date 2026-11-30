@@ -16,8 +16,9 @@ import { actionCost, type CreditActionId } from '@/lib/pricing';
 import { accessForUserDoc } from '@/lib/billing/access';
 import { isPilotUser } from '@/lib/pilot-users';
 import {
-  allowanceFor, applyParts, idempotencyOutcome, parseMode, planConsume, planRefund, rollPeriod, subjectIdOf, viewOf, withRoll,
-  type Account, type Bucket, type CreditsMode, type CreditsView, type LedgerStatus, type Part, type Subject,
+  applyParts, contextFor, idempotencyOutcome, packExpiry, parseMode, planConsume, planRefund, planSignatureUse, rollPeriod,
+  signaturePackExpiry, subjectIdOf, viewOf, withRoll,
+  type Account, type Bucket, type CreditContext, type CreditsMode, type CreditsView, type LedgerStatus, type Part, type SignaturePack, type Subject,
 } from './core';
 
 export const creditsMode = (): CreditsMode => parseMode(process.env.CREDITS_MODE);
@@ -75,11 +76,13 @@ function bucketFrom(id: string, d: FirebaseFirestore.DocumentData): Bucket {
   };
 }
 
-function accountFrom(subjectId: string, d: FirebaseFirestore.DocumentData | undefined, fresh: ReturnType<typeof allowanceFor>): Account {
+function accountFrom(subjectId: string, d: FirebaseFirestore.DocumentData | undefined, ctx: CreditContext): Account {
+  const fresh = ctx.allowance;
   return {
     subjectId,
     // Plan changes (upgrade, cancel) apply from the next charge.
     monthly: fresh.monthly, fairUse: fresh.fairUse, planId: fresh.planId,
+    anchor: toMs(d?.anchor),
     periodStart: toMs(d?.periodStart), periodEnd: toMs(d?.periodEnd),
     usedThisPeriod: Number(d?.usedThisPeriod) || 0,
     overageThisPeriod: Number(d?.overageThisPeriod) || 0,
@@ -94,9 +97,16 @@ interface Loaded {
   user: FirebaseFirestore.DocumentData;
   exempt: boolean;
   existed: boolean;
+  ctx: CreditContext;
+  /** Firma Avocat sends used in the stored period, and the live signature packs (D3). */
+  sigUsed: number;
+  sigPeriodStart: number | null;
+  sigPacks: SignaturePack[];
 }
 
 /** Reads everything a charge needs (inside the transaction: all reads before any write). */
+type CreditContextBilling = { item?: string; status?: string; country?: string; anchor?: unknown } | null;
+
 type Getter = {
   (ref: DocumentReference): Promise<FirebaseFirestore.DocumentSnapshot>;
   (q: FirebaseFirestore.Query): Promise<FirebaseFirestore.QuerySnapshot>;
@@ -108,23 +118,28 @@ async function load(get: Getter, subject: Subject, actor: Actor): Promise<Loaded
   if (subject.kind !== 'user') throw new Error('Organisation credit accounts arrive in phase 3.');
   const sid = subjectIdOf(subject);
   const accountRef = accounts().doc(sid);
-  const [userSnap, accSnap, bucketSnap] = await Promise.all([
+  const [userSnap, accSnap, bucketSnap, packSnap] = await Promise.all([
     get(db().collection('users').doc(subject.uid)),
     get(accountRef),
     get(accountRef.collection('buckets').where('remaining', '>', 0)),
+    get(accountRef.collection('signature_packs').where('remaining', '>', 0)),
   ]);
   const user = userSnap.data() ?? {};
   const pilot = isPilotUser(actor.email ?? (user.email as string | undefined) ?? null);
-  const fresh = allowanceFor({
+  const ctx = contextFor({
     plan: user.plan as string | undefined, planTier: user.planTier as string | undefined,
-    billing: (user.billing ?? null) as { item?: string; status?: string } | null,
+    billing: (user.billing ?? null) as CreditContextBilling,
     accessAllowed: accessForUserDoc(user, { pilot }).allowed,
   });
+  const a = accSnap.data();
   return {
-    sid, accountRef, user, existed: accSnap.exists,
-    account: accountFrom(sid, accSnap.data(), fresh),
+    sid, accountRef, user, existed: accSnap.exists, ctx,
+    account: accountFrom(sid, a, ctx),
     buckets: bucketSnap.docs.map(d => bucketFrom(d.id, d.data())),
     exempt: pilot || user.isAdmin === true,
+    sigUsed: Number(a?.signatures?.used) || 0,
+    sigPeriodStart: toMs(a?.signatures?.periodStart),
+    sigPacks: packSnap.docs.map(d => ({ id: d.id, amount: Number(d.get('amount')) || 0, remaining: Number(d.get('remaining')) || 0, grantedAt: toMs(d.get('grantedAt')) ?? 0, expiresAt: toMs(d.get('expiresAt')) })),
   };
 }
 
@@ -139,9 +154,13 @@ function writeBuckets(tx: Transaction, accountRef: DocumentReference, created: B
   for (const [id, remaining] of updates) if (!created.some(b => b.id === id)) tx.update(accountRef.collection('buckets').doc(id), { remaining });
 }
 
-function writeAccount(tx: Transaction, l: Loaded, a: Account, balance: number, subject: Subject) {
+/** Sends used in the account's current period (a new period starts at 0). */
+const sigUsedIn = (l: Loaded, a: Account) => (l.sigPeriodStart !== null && l.sigPeriodStart === a.periodStart ? l.sigUsed : 0);
+
+function writeAccount(tx: Transaction, l: Loaded, a: Account, balance: number, subject: Subject, sigUsed = sigUsedIn(l, a)) {
   tx.set(l.accountRef, {
-    subject, monthly: a.monthly, fairUse: a.fairUse, planId: a.planId,
+    subject, monthly: a.monthly, fairUse: a.fairUse, planId: a.planId, anchor: a.anchor ?? null,
+    signatures: { periodStart: a.periodStart, used: sigUsed, allowance: l.ctx.sendsAllowance },
     periodStart: a.periodStart, periodEnd: a.periodEnd,
     usedThisPeriod: a.usedThisPeriod, overageThisPeriod: a.overageThisPeriod,
     balance, updatedAt: FieldValue.serverTimestamp(),
@@ -170,7 +189,7 @@ export async function consume(subject: Subject, actor: Actor, action: CreditActi
       return { ...none, ledgerId, duplicate: true, charged: -Number(existing.get('delta') ?? 0), enforced: existing.get('enforced') === true };
     }
     const now = Date.now();
-    const roll = rollPeriod(l.account, l.buckets, now, { grantPlan: true });
+    const roll = rollPeriod(l.account, l.buckets, now, { grantPlan: l.ctx.grantPlan, anchor: l.ctx.anchor });
     const buckets = withRoll(l.buckets, roll);
     const d = planConsume({ account: roll.account, buckets, cost, now, mode, exempt: l.exempt, allowPartial: opts.allowPartial });
     if (!d.ok) throw new InsufficientCreditsError(d.balance, d.cost);
@@ -250,9 +269,19 @@ export async function grant(subject: Subject, b: Omit<Bucket, 'remaining'> & { r
 }
 
 /** What the profile panel shows (the next period is previewed, not written). */
-export async function viewFor(uid: string, email?: string | null): Promise<CreditsView> {
+export async function viewFor(uid: string, email?: string | null): Promise<CreditsView & { signatures: { allowance: number | null; used: number; packs: number } }> {
   const l = await load(plainGetter, { kind: 'user', uid }, { uid, email });
-  return viewOf(l.account, l.buckets, Date.now());
+  const now = Date.now();
+  const view = viewOf(l.account, l.buckets, now, { grantPlan: l.ctx.grantPlan, anchor: l.ctx.anchor });
+  const nextStart = rollPeriod(l.account, l.buckets, now, { grantPlan: false, anchor: l.ctx.anchor }).account.periodStart;
+  return {
+    ...view,
+    signatures: {
+      allowance: l.ctx.sendsAllowance,
+      used: l.sigPeriodStart !== null && l.sigPeriodStart === nextStart ? l.sigUsed : 0,
+      packs: l.sigPacks.filter(p => p.expiresAt === null || p.expiresAt > now).reduce((n, p) => n + p.remaining, 0),
+    },
+  };
 }
 
 // ── Legacy Particular charge (until enforce) ─────────────────────────────────
@@ -285,5 +314,133 @@ export async function legacyRefund(uid: string, logId: string): Promise<void> {
     if (!log.exists || log.get('tipo') !== 'consume') return;
     tx.update(userRef, { creditos_disponibles: FieldValue.increment(1), creditos_consumidos: FieldValue.increment(-1), updatedAt: FieldValue.serverTimestamp() });
     tx.update(logRef, { tipo: 'refunded', refundedAt: FieldValue.serverTimestamp() });
+  });
+}
+
+// ── Phase 2: grants from billing, packs, signatures ──────────────────────────
+
+/**
+ * Durable inbox written by the Stripe webhook (functions/src/credit-grants.ts) for one-time purchases:
+ * credit_grants_inbox/{key} = { uid, kind: 'credits' | 'signatures', amount, sessionId, createdAt, processedAt: null }.
+ * syncAccount() turns them into buckets / signature packs exactly once.
+ */
+const inbox = () => db().collection('credit_grants_inbox');
+
+export interface SyncResult { uid: string; rolled: boolean; planGranted: number; packs: number; signaturePacks: number }
+
+/**
+ * Brings one personal account up to date (D1, D2, D3): starts the current period from the billing anchor
+ * (monthly grant for monthly AND annual subscriptions, only while paid), rolls over / closes the previous
+ * month, and applies pending pack purchases. Idempotent: deterministic bucket ids + processed inbox rows.
+ * Called by the webhook right after a billing event and by the daily job (functions/src/credits-sync.ts).
+ */
+export async function syncAccount(uid: string): Promise<SyncResult> {
+  const subject: Subject = { kind: 'user', uid };
+  return db().runTransaction(async tx => {
+    const [l, pending] = await Promise.all([
+      load(txGetter(tx), subject, { uid }),
+      tx.get(inbox().where('uid', '==', uid).where('processedAt', '==', null)),
+    ]);
+    const now = Date.now();
+    const roll = rollPeriod(l.account, l.buckets, now, { grantPlan: l.ctx.grantPlan, anchor: l.ctx.anchor });
+    const created = [...roll.created];
+    let packs = 0, signaturePacks = 0;
+    for (const d of pending.docs) {
+      const amount = Math.max(0, Math.floor(Number(d.get('amount')) || 0));
+      const at = toMs(d.get('createdAt')) ?? now;
+      if (amount > 0 && d.get('kind') === 'credits') {
+        created.push({ id: `pack_${d.id}`, source: 'pack', amount, remaining: amount, grantedAt: at, expiresAt: packExpiry(at), grantKey: d.id });
+        packs += amount;
+      } else if (amount > 0 && d.get('kind') === 'signatures') {
+        tx.set(l.accountRef.collection('signature_packs').doc(d.id), { amount, remaining: amount, grantedAt: at, expiresAt: signaturePackExpiry(at), createdAt: FieldValue.serverTimestamp() });
+        signaturePacks += amount;
+      }
+    }
+    if (!roll.rolled && !pending.size && l.existed) return { uid, rolled: false, planGranted: 0, packs: 0, signaturePacks: 0 };
+
+    const all = withRoll(l.buckets, { ...roll, created });
+    const balance = all.filter(b => b.remaining > 0 && (b.expiresAt === null || b.expiresAt > now)).reduce((n, b) => n + b.remaining, 0);
+    writeBuckets(tx, l.accountRef, created, new Map(), roll.closed);
+    writeAccount(tx, l, roll.account, balance, subject);
+    for (const d of pending.docs) tx.update(d.ref, { processedAt: FieldValue.serverTimestamp() });
+    for (const b of created) {
+      tx.set(ledger().doc(ledgerIdFor(l.sid, `grant:${b.id}`)), {
+        subjectId: l.sid, subject, actorUid: uid, space: 'personal', action: `grant_${b.source}`, delta: b.amount,
+        breakdown: [{ bucketId: b.id, source: b.source, amount: b.amount }], enforced: false, mode: creditsMode(), status: 'grant',
+        planId: roll.account.planId, createdAt: FieldValue.serverTimestamp(),
+      });
+    }
+    return { uid, rolled: roll.rolled, planGranted: roll.created.filter(b => b.source === 'plan').reduce((n, b) => n + b.amount, 0), packs, signaturePacks };
+  });
+}
+
+/** Accounts the daily job looks at: paid subscriptions and anyone with an unprocessed purchase. */
+export async function syncCandidates(): Promise<string[]> {
+  const [subs, pending] = await Promise.all([
+    db().collection('users').where('billing.status', 'in', ['active', 'trialing', 'past_due', 'unpaid']).select().get(),
+    inbox().where('processedAt', '==', null).limit(500).get(),
+  ]);
+  return [...new Set([...subs.docs.map(d => d.id), ...pending.docs.map(d => String(d.get('uid')))])].filter(Boolean);
+}
+
+export class SignatureQuotaError extends Error {
+  readonly code = 'signature_quota';
+  readonly status = 402;
+  constructor(readonly allowance: number, readonly used: number) {
+    super('Has agotado los envíos a firma de este mes. Compra un pack de envíos para seguir enviando.');
+  }
+}
+
+/**
+ * One Firma Avocat send (D3): the period's allowance, then a signature pack. Own DocuSign and manual
+ * signing never call this. Shadow: counted, never blocks. Returns a ledger id for refundSignature().
+ */
+export async function useSignatureSend(actor: Actor, key: string, meta: ChargeMeta): Promise<{ ledgerId: string | null; source: string; wouldBlock: boolean }> {
+  const mode = creditsMode();
+  if (mode === 'off') return { ledgerId: null, source: 'off', wouldBlock: false };
+  const subject: Subject = { kind: 'user', uid: actor.uid };
+  const sid = subjectIdOf(subject);
+  const ledgerId = ledgerIdFor(sid, `sig:${key}`);
+  const ledgerRef = ledger().doc(ledgerId);
+  return db().runTransaction(async tx => {
+    const existing = await tx.get(ledgerRef);
+    const l = await load(txGetter(tx), subject, actor);
+    if (existing.exists && existing.get('status') !== 'refunded') return { ledgerId, source: String(existing.get('sigSource')), wouldBlock: existing.get('wouldBlock') === true };
+    const now = Date.now();
+    const roll = rollPeriod(l.account, l.buckets, now, { grantPlan: l.ctx.grantPlan, anchor: l.ctx.anchor });
+    const used = sigUsedIn(l, roll.account);
+    const d = planSignatureUse({ allowance: l.ctx.sendsAllowance, used, packs: l.sigPacks, now, mode, exempt: l.exempt });
+    if (!d.ok) throw new SignatureQuotaError(d.allowance, d.used);
+    if (roll.rolled) writeBuckets(tx, l.accountRef, roll.created, new Map(), roll.closed);
+    const balance = withRoll(l.buckets, roll).filter(b => b.remaining > 0 && (b.expiresAt === null || b.expiresAt > now)).reduce((n, b) => n + b.remaining, 0);
+    writeAccount(tx, l, roll.account, balance, subject, d.usedAfter);
+    if (d.source === 'pack' && d.packId) {
+      const p = l.sigPacks.find(x => x.id === d.packId)!;
+      tx.update(l.accountRef.collection('signature_packs').doc(p.id), { remaining: p.remaining - 1 });
+    }
+    const enforced = mode === 'enforce' && !l.exempt;
+    tx.set(ledgerRef, {
+      subjectId: sid, subject, actorUid: actor.uid, space: 'personal', action: 'firma-cupo', cost: 0, delta: 0,
+      sigSource: d.source, packId: d.packId ?? null, wouldBlock: d.wouldBlock, enforced, mode, status: enforced ? 'charged' : 'shadow',
+      plan: (l.user.plan as string | undefined) ?? null, planId: roll.account.planId, idempotencyKey: key, meta, createdAt: FieldValue.serverTimestamp(),
+    });
+    return { ledgerId, source: d.source, wouldBlock: d.wouldBlock };
+  });
+}
+
+/** Gives a send back (the provider failed before the envelope existed). */
+export async function refundSignature(ledgerId: string): Promise<void> {
+  const ref = ledger().doc(ledgerId);
+  await db().runTransaction(async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists || snap.get('status') === 'refunded') return;
+    const accountRef = accounts().doc(String(snap.get('subjectId')));
+    const src = snap.get('sigSource');
+    const packId = snap.get('packId') as string | null;
+    const packRef = packId ? accountRef.collection('signature_packs').doc(packId) : null;
+    const pack = packRef ? await tx.get(packRef) : null;
+    if (src === 'pack' && packRef && pack?.exists) tx.update(packRef, { remaining: FieldValue.increment(1) });
+    else if (src === 'allowance' || src === 'none') tx.set(accountRef, { signatures: { used: FieldValue.increment(-1) } }, { merge: true });
+    tx.update(ref, { status: 'refunded', refundedAt: FieldValue.serverTimestamp() });
   });
 }

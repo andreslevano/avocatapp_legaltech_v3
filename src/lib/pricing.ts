@@ -84,7 +84,7 @@ export const PRICING_PLANS: PricingPlan[] = [
   {
     id: 'estudiante', profile: 'estudiante', stored: 'Estudiantes', planTier: null, name: 'Estudiante',
     forWho: 'Grado y máster en Derecho. Con email universitario verificado.',
-    members: 1, usersLabel: '1 usuario', creditsPerMonth: 120, fairUse: false, b2b: false,
+    members: 1, usersLabel: '1 usuario', creditsPerMonth: 60, fairUse: false, b2b: false,   // D4: 60 — confirm with partners
     features: ['Tutor socrático para practicar', 'Plantillas comentadas de 8 áreas', 'Consultas con citas a la norma', 'Word y PDF'],
     externalsIncluded: null, trialDays: 0, stripeKey: 'ESTUDIANTE',
   },
@@ -105,14 +105,14 @@ export const PRICING_PLANS: PricingPlan[] = [
   {
     id: 'empresa-inicial', profile: 'empresa', stored: 'Abogados', planTier: 'EmpresaInicial', name: 'Empresa Inicial',
     forWho: 'Despachos pequeños y empresas con área legal que empiezan a trabajar en equipo.',
-    members: 3, usersLabel: 'Hasta 3 usuarios', creditsPerMonth: 2000, fairUse: false, b2b: true,
+    members: 3, usersLabel: '3 usuarios (hasta 6)', creditsPerMonth: 2000, fairUse: false, b2b: true,
     features: ['Todo lo del plan Abogado', '2.000 créditos compartidos', '25 externos sin coste', '20 envíos a firma al mes'],
     externalsIncluded: 25, trialDays: 0, stripeKey: 'EMPRESA_INICIAL',
   },
   {
     id: 'empresa-negocio', profile: 'empresa', stored: 'Abogados', planTier: 'EmpresaNegocio', name: 'Empresa Negocio',
     forWho: 'Despachos y departamentos legales con varios equipos y mucho volumen.',
-    members: 10, usersLabel: 'Hasta 10 usuarios', creditsPerMonth: 8000, fairUse: false, b2b: true,
+    members: 10, usersLabel: '10 usuarios (hasta 20)', creditsPerMonth: 8000, fairUse: false, b2b: true,
     features: ['Todo lo de Empresa Inicial', '8.000 créditos compartidos', '250 externos sin coste', '60 envíos a firma al mes'],
     externalsIncluded: 250, trialDays: 0, badge: 'Recomendado para despachos', stripeKey: 'EMPRESA_NEGOCIO',
   },
@@ -150,8 +150,14 @@ const m = (monthly: number): PlanPrice => ({ monthly, annual: Math.round(monthly
  */
 export const ABOGADO_ES_LEGACY: PlanPrice = { monthly: 75, annual: null, taxIncluded: true };
 
+/**
+ * D5: Abogado ES at 69 € (IVA no incluido) once its Stripe prices exist and STRIPE_PRICE_ABOGADO_ES_M/Y
+ * point at them. Until NEXT_PUBLIC_ABOGADO_ES_V4=true, Spain keeps showing the legacy price Stripe charges today (ABOGADO_ES_LEGACY).
+ */
+export const ABOGADO_ES_V4 = process.env.NEXT_PUBLIC_ABOGADO_ES_V4 === 'true';
+
 export const PRICES: Record<CountryCode, Record<PricingPlanId, PlanPrice>> = {
-  ES: { estudiante: m(6.9), particular: m(9.9), abogado: ABOGADO_ES_LEGACY, 'empresa-inicial': m(179), 'empresa-negocio': m(490), 'empresa-medida': { monthly: 1200, annual: null, from: true } },
+  ES: { estudiante: m(6.9), particular: m(9.9), abogado: ABOGADO_ES_V4 ? m(69) : ABOGADO_ES_LEGACY, 'empresa-inicial': m(179), 'empresa-negocio': m(490), 'empresa-medida': { monthly: 1200, annual: null, from: true } },
   CL: { estudiante: m(4990), particular: m(6990), abogado: m(39990), 'empresa-inicial': m(104990), 'empresa-negocio': m(289990), 'empresa-medida': { monthly: 690000, annual: null, from: true } },
   MX: { estudiante: m(99), particular: m(149), abogado: m(699), 'empresa-inicial': m(1790), 'empresa-negocio': m(4990), 'empresa-medida': { monthly: 12000, annual: null, from: true } },
   CO: { estudiante: m(14900), particular: m(24900), abogado: m(119000), 'empresa-inicial': m(309000), 'empresa-negocio': m(849000), 'empresa-medida': { monthly: 2100000, annual: null, from: true } },
@@ -245,7 +251,7 @@ export const packPricePerCredit = (country: CountryCode) => PACK_PRICES[country]
 // ── Credits (D8) ─────────────────────────────────────────────────────────────
 
 export interface CreditCost {
-  id: 'consulta' | 'documento' | 'analisis' | 'investigacion' | 'firma-cupo' | 'firma-extra' | 'firma-docusign';
+  id: 'consulta' | 'documento' | 'analisis' | 'investigacion' | 'firma-cupo' | 'firma-docusign';
   label: string;
   credits: number;
   status: FeatureStatus;
@@ -258,7 +264,6 @@ export const CREDIT_COSTS: CreditCost[] = [
   { id: 'analisis', label: 'Revisar o analizar un documento subido', credits: 5, status: 'live', note: 'Hasta 30 páginas.' },
   { id: 'investigacion', label: 'Investigación profunda', credits: 5, status: 'soon' },
   { id: 'firma-cupo', label: 'Envío a firma con Firma Avocat dentro del cupo mensual', credits: 0, status: 'signature' },
-  { id: 'firma-extra', label: 'Envío a firma extra (fuera del cupo)', credits: 20, status: 'signature' },
   { id: 'firma-docusign', label: 'Envío con tu propia cuenta DocuSign', credits: 0, status: 'pilot', note: 'No consume cupo.' },
 ];
 export const creditCost = (id: CreditCost['id']) => CREDIT_COSTS.find(c => c.id === id)!.credits;
@@ -327,7 +332,13 @@ export const SIGNATURE = {
   /** a Medida: "por contrato" (not "none"). */
   contractSends: ['empresa-medida'] as PricingPlanId[],
   sharedSends: ['empresa-inicial', 'empresa-negocio'] as PricingPlanId[],
-  extraSendCredits: 20,
+  /**
+   * D3: extra sends are NOT paid in credits — a pack of 5 sends, priced in money per country (one-time
+   * Stripe price STRIPE_PRICE_FIRMAS5_<CC>; absent = "Próximamente"). Valid 12 months, like credit packs.
+   */
+  pack: { id: 'firmas5' as const, sends: 5, validityMonths: 12, prices: { ES: 14.9 } as Partial<Record<CountryCode, number>> }, // confirm with partners
+  /** LATAM allowance = ⌊ES / 2⌋, at least 1 where the plan has signatures (D3). */
+  latamFactor: 0.5, // confirm with partners
   addOns: [
     { id: 'aes' as const, label: 'Firma electrónica avanzada (AES)', status: 'soon' as FeatureStatus },
     { id: 'qes' as const, label: 'Firma electrónica cualificada (QES)', status: 'soon' as FeatureStatus },
@@ -344,11 +355,71 @@ export function effectiveStatus(s: FeatureStatus, signatureLive: boolean): Exclu
 }
 export const STATUS_LABEL: Record<Exclude<FeatureStatus, 'signature'>, string> = { live: 'Disponible', pilot: 'Piloto', soon: 'Próximamente' };
 
+/** Monthly Firma Avocat sends for a plan in a country (D3). null = none or by contract. */
+export function monthlySendsFor(planId: PricingPlanId, country: CountryCode): number | null {
+  const es = SIGNATURE.monthlySends[planId];
+  if (es === null || country === 'ES') return es;
+  return Math.max(1, Math.floor(es * SIGNATURE.latamFactor));
+}
+
+export const signaturePackEnvName = (country: CountryCode) => `STRIPE_PRICE_FIRMAS5_${country}`;
+
 export function sendsLabel(planId: PricingPlanId, country: CountryCode): string {
-  const n = SIGNATURE.monthlySends[planId];
+  const n = monthlySendsFor(planId, country);
   if (SIGNATURE.contractSends.includes(planId)) return 'Por contrato';
   if (n === null) return 'Sin firma (solo práctica)';
   return `${formatNumber(country, n)} ${n === 1 ? 'envío' : 'envíos'}/mes${SIGNATURE.sharedSends.includes(planId) ? ' compartidos' : ''}`;
+}
+
+// ── Extra members (D6) ───────────────────────────────────────────────────────
+
+/**
+ * Empresa seats: included members, the tier maximum and the monthly price of each extra member (B2B,
+ * tax excluded; Stripe quantity add-on STRIPE_PRICE_SEAT_<TIER>_<CC>_<M|Y>, bought from phase 3).
+ * Extra members add NO credits. Spain only for now.
+ */
+export const SEATS: Partial<Record<PricingPlanId, { included: number; max: number; extra: Partial<Record<CountryCode, number>> }>> = {
+  'empresa-inicial': { included: 3, max: 6, extra: { ES: 59 } },   // confirm with partners
+  'empresa-negocio': { included: 10, max: 20, extra: { ES: 49 } }, // confirm with partners
+};
+export const seatEnvName = (planId: PricingPlanId, country: CountryCode, interval: Interval) =>
+  `STRIPE_PRICE_SEAT_${planById(planId).stripeKey}_${country}_${interval === 'annual' ? 'Y' : 'M'}`;
+
+/** Monthly price of a team of `members` on a tier (null = over the tier maximum or no seat price). */
+export function teamMonthly(planId: PricingPlanId, members: number, country: CountryCode = 'ES'): number | null {
+  const seat = SEATS[planId];
+  const base = PRICES[country][planId].monthly;
+  if (!seat) return null;
+  if (members <= seat.included) return base;
+  const extra = seat.extra[country];
+  if (members > seat.max || extra === undefined) return null;
+  return base + (members - seat.included) * extra;
+}
+
+/** From how many members Negocio is the better (or only) choice over Inicial. */
+export function negocioFromMembers(country: CountryCode = 'ES'): number {
+  const ini = SEATS['empresa-inicial']!;
+  const negocio = PRICES[country]['empresa-negocio'].monthly;
+  for (let n = ini.included + 1; n <= ini.max; n++) {
+    const cost = teamMonthly('empresa-inicial', n, country);
+    if (cost === null || cost >= negocio) return n;
+  }
+  return ini.max + 1;
+}
+
+export function seatPriceLabel(planId: PricingPlanId, country: CountryCode = 'ES'): string {
+  const seat = SEATS[planId];
+  const extra = seat?.extra[country];
+  return seat && extra !== undefined ? `+${formatPrice(country, extra)}/mes (hasta ${seat.max})` : 'Hablar con ventas';
+}
+
+export function seatsFaq(country: CountryCode = 'ES'): string {
+  const ini = SEATS['empresa-inicial']!, neg = SEATS['empresa-negocio']!;
+  const e = (x: Partial<Record<CountryCode, number>>) => (x[country] !== undefined ? formatPrice(country, x[country]!) : null);
+  if (!e(ini.extra) || !e(neg.extra)) return 'Pasa a Empresa Negocio o habla con ventas para un plan a medida.';
+  return `Empresa Inicial incluye ${ini.included} usuarios y admite hasta ${ini.max} (+${e(ini.extra)} al mes cada uno, sin ${COUNTRIES[country].taxName}). `
+    + `A partir de ${negocioFromMembers(country)} usuarios te conviene Empresa Negocio, que incluye ${neg.included} y admite hasta ${neg.max} (+${e(neg.extra)} cada uno). `
+    + 'Los usuarios adicionales no añaden créditos. Por encima, habla con ventas.';
 }
 
 // ── Estimator (D8) ───────────────────────────────────────────────────────────
@@ -397,7 +468,7 @@ export const COMPARISON: ComparisonGroup[] = [
     id: 'precio', label: 'Precio y créditos', rows: [
       // Rendered from PRICES / PRICING_PLANS (country + interval aware) by the table.
       { id: 'precio', label: 'Precio', status: 'live', values: all('precio') },
-      { id: 'creditos', label: 'Créditos al mes', status: 'live', values: { estudiante: '120', particular: '60', abogado: '600 (uso justo)', 'empresa-inicial': '2.000 compartidos', 'empresa-negocio': '8.000 compartidos', 'empresa-medida': 'Por contrato' } },
+      { id: 'creditos', label: 'Créditos al mes', status: 'live', values: { estudiante: '60', particular: '60', abogado: '600 (uso justo)', 'empresa-inicial': '2.000 compartidos', 'empresa-negocio': '8.000 compartidos', 'empresa-medida': 'Por contrato' } },
       { id: 'bienvenida', label: `Créditos de bienvenida (una vez)`, status: 'live', values: all(String(WELCOME_CREDITS)) },
       { id: 'packs', label: `Packs de ${PACK_CREDITS} créditos`, status: 'live', values: all(true) },
     ],
@@ -454,8 +525,8 @@ export const COMPARISON: ComparisonGroup[] = [
   },
   {
     id: 'firma', label: 'Firma electrónica', rows: [
-      { id: 'envios', label: 'Envíos a firma incluidos al mes (Firma Avocat)', status: 'signature', values: { estudiante: false, particular: '1', abogado: '5', 'empresa-inicial': '20 compartidos', 'empresa-negocio': '60 compartidos', 'empresa-medida': 'Por contrato' } },
-      { id: 'envio-extra', label: 'Envío extra fuera del cupo', status: 'signature', values: { ...all('20 créditos'), estudiante: false } },
+      { id: 'envios', label: 'Envíos a firma incluidos al mes en España (Firma Avocat)', status: 'signature', values: { estudiante: false, particular: '1', abogado: '5', 'empresa-inicial': '20 compartidos', 'empresa-negocio': '60 compartidos', 'empresa-medida': 'Por contrato' } },
+      { id: 'envio-extra', label: 'Envíos extra: pack de 5 envíos (no gasta créditos)', status: 'signature', values: { ...all(true), estudiante: false } },
       { id: 'externos-firman', label: 'Firmantes externos sin cuenta y sin coste', status: 'signature', values: { ...all(true), estudiante: false } },
       { id: 'informe', label: 'PDF firmado e informe de pruebas en el repositorio y el caso', status: 'signature', values: { ...all(true), estudiante: false } },
       { id: 'ses', label: 'Firma electrónica simple (eIDAS)', status: 'signature', values: { ...all(true), estudiante: false } },
@@ -475,7 +546,8 @@ export const COMPARISON: ComparisonGroup[] = [
   },
   {
     id: 'usuarios', label: 'Usuarios y accesos', rows: [
-      { id: 'usuarios', label: 'Usuarios que trabajan en Avocat', status: 'live', values: { estudiante: '1', particular: '1', abogado: '1', 'empresa-inicial': 'Hasta 3', 'empresa-negocio': 'Hasta 10', 'empresa-medida': '25 o más' } },
+      { id: 'usuarios', label: 'Usuarios que trabajan en Avocat', status: 'live', values: { estudiante: '1', particular: '1', abogado: '1', 'empresa-inicial': '3 (hasta 6)', 'empresa-negocio': '10 (hasta 20)', 'empresa-medida': '25 o más' } },
+      { id: 'usuario-extra', label: 'Usuario adicional (no añade créditos)', status: 'soon', values: { ...all(false), 'empresa-inicial': seatPriceLabel('empresa-inicial'), 'empresa-negocio': seatPriceLabel('empresa-negocio'), 'empresa-medida': 'Por contrato' } },
       { id: 'externos', label: 'Externos que revisan y firman, sin coste', status: 'soon', values: { ...pro(false), 'empresa-inicial': '25', 'empresa-negocio': '250', 'empresa-medida': 'Ilimitados' } },
       { id: 'roles', label: 'Cuenta Empresa con roles y dos espacios', status: 'soon', values: empresa() },
       { id: 'portal', label: 'Portal de externos', status: 'soon', values: empresa() },
@@ -512,10 +584,10 @@ export const PROFILES: Profile[] = [
     id: 'estudiante', label: 'Estudiante', title: 'Para practicar Derecho de verdad',
     forWho: 'Estudiantes de grado y máster en Derecho. El plan se activa con tu email universitario verificado.',
     steps: ['Verifica tu email universitario', 'Practica con el tutor socrático y las plantillas comentadas', 'Descarga tus escritos en Word y PDF para tu portafolio'],
-    included: ['120 créditos al mes', 'Tutor socrático', 'Plantillas comentadas de 8 áreas', 'Consultas con citas a la norma', 'Repositorio (Dossier)'],
-    notIncluded: ['Envíos a firma (es un plan de práctica)', 'Casos y clientes', 'Uso profesional con clientes reales'],
+    included: ['60 créditos al mes', 'Tutor socrático', 'Plantillas comentadas de 8 áreas', 'Consultas con citas a la norma', 'Repositorio (Dossier)'],
+    notIncluded: ['Envíos a firma (es un plan de práctica)', 'Casos y clientes', 'Uso profesional con clientes reales: los documentos llevan la marca «Uso académico»'],
     faqs: [
-      { q: '¿Qué email universitario sirve?', a: 'El de tu universidad. Te enviaremos un enlace para verificarlo antes de aplicar el precio de estudiante.' },
+      { q: '¿Qué email universitario sirve?', a: 'El de tu universidad. Si entras con él, lo verificamos al momento. Si no, envíanos tu solicitud y la revisamos a mano antes de activar el plan de estudiante.' },
       { q: '¿Puedo usarlo para trabajar con clientes?', a: 'No. Es un plan de práctica. Para trabajar con clientes reales, elige Abogado.' },
     ],
   },
@@ -549,8 +621,7 @@ export const PROFILES: Profile[] = [
     notIncluded: ['Usuarios por encima del máximo del plan (pasa al siguiente o habla con ventas)'],
     faqs: [
       { q: '¿Qué diferencia hay entre miembros y externos?', a: 'Los miembros trabajan en Avocat y consumen créditos. Los externos solo revisan y firman lo que les envías, sin cuenta y sin coste.' },
-      { q: '¿Necesito más usuarios de los que incluye mi plan?', a: 'Pasa a Empresa Negocio o habla con ventas para un plan a medida.' },
-      // TODO(pricing): extra member price above the cap (deck: +59 € / +49 €) — not printed until decided.
+      { q: '¿Necesito más usuarios de los que incluye mi plan?', a: seatsFaq() },
     ],
   },
 ];
@@ -571,7 +642,9 @@ export function pricingFaqs(country: CountryCode): { q: string; a: string }[] {
     { q: '¿Puedo cambiar de plan o cancelar?', a: 'Sí, cuando quieras. El cambio se aplica en el siguiente periodo de facturación; si cancelas, conservas el acceso hasta el final del periodo pagado.' },
     { q: '¿Quiénes son los externos?', a: 'Socios, clientes o proveedores que revisan y firman lo que les envías. Están incluidos sin coste en los planes Empresa y no necesitan cuenta.' },
     { q: '¿Qué es un envío a firma?', a: 'Un documento enviado a firmar, con independencia del número de firmantes. Cada plan incluye un cupo mensual de envíos con Firma Avocat.' },
-    { q: '¿Qué pasa al agotar el cupo de firmas?', a: `Cada envío extra cuesta ${SIGNATURE.extraSendCredits} créditos.` },
+    { q: '¿Qué pasa al agotar el cupo de firmas?', a: SIGNATURE.pack.prices[country]
+      ? `Puedes comprar un pack de ${SIGNATURE.pack.sends} envíos por ${formatPrice(country, SIGNATURE.pack.prices[country]!)} (${c.taxName} incluido), válido 12 meses. No gasta créditos. Los envíos con tu propia cuenta de DocuSign no consumen cupo.`
+      : `Podrás comprar packs de ${SIGNATURE.pack.sends} envíos; no gastan créditos. Los envíos con tu propia cuenta de DocuSign no consumen cupo.` },
     { q: '¿La firma tiene validez legal?', a: SIGNATURE.validityNote },
     { q: '¿Necesito una cuenta de DocuSign?', a: 'No. Firma Avocat está incluida y no necesitas cuentas de terceros. Si ya pagas DocuSign, puedes usar tu cuenta (piloto) y esos envíos no consumen cupo.' },
     { q: '¿En qué países está Avocat?', a: 'En España ya puedes contratar. En Chile, México, Colombia y Perú puedes ver los precios en tu moneda y apuntarte para que te avisemos cuando abramos.' },

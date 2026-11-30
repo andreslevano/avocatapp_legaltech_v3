@@ -6,7 +6,7 @@
 // buckets in the D1 order, is recorded once per idempotency key in an append-only ledger, and can be
 // refunded. Modes: off (engine idle) · shadow (state and ledger are written, never blocks) · enforce.
 
-import { CREDIT_RULES, FAIR_USE, planById, type PricingPlanId } from '@/lib/pricing';
+import { CREDIT_RULES, FAIR_USE, isCountryCode, monthlySendsFor, planById, SIGNATURE, type CountryCode, type PricingPlanId } from '@/lib/pricing';
 
 export type BucketSource = 'plan' | 'rollover' | 'welcome' | 'grant' | 'pack';
 /** D1 spend order: current plan month → rolled over → welcome (and manual grants) → packs. */
@@ -34,6 +34,8 @@ export interface Account {
   monthly: number | null;
   fairUse: boolean;
   planId: PricingPlanId | null;
+  /** Period anchor (subscription billing anchor, phase 2); null = calendar months. */
+  anchor?: number | null;
   /** Current period (ms epoch, end exclusive). null = never started. */
   periodStart: number | null;
   periodEnd: number | null;
@@ -116,14 +118,18 @@ export interface RollResult {
  * - nothing rolls over across a gap (inactive months), and usage counters reset.
  */
 export function rollPeriod(account: Account, buckets: Bucket[], now: number, opts: { grantPlan: boolean; anchor?: number | null } = { grantPlan: true }): RollResult {
-  if (account.periodEnd !== null && now < account.periodEnd) return { account, created: [], closed: [], rolled: false };
-  const p = periodAt(now, opts.anchor ?? null);
+  const anchor = opts.anchor === undefined ? account.anchor ?? null : opts.anchor;
+  // A new anchor (the user subscribed, or the subscription restarted): the period restarts there. The
+  // previous plan month closes without rollover and the plan grant starts fresh (phase 2, D2).
+  const reanchor = account.periodEnd !== null && (account.anchor ?? null) !== anchor;
+  if (!reanchor && account.periodEnd !== null && now < account.periodEnd) return { account, created: [], closed: [], rolled: false };
+  const p = periodAt(now, anchor);
   const monthly = account.monthly ?? 0;
   const created: Bucket[] = [];
   const closed: string[] = [];
 
-  const contiguous = account.periodEnd !== null && account.periodEnd === p.start;
-  const prevPlan = buckets.filter(b => b.source === 'plan' && b.remaining > 0 && account.periodEnd !== null && b.expiresAt === account.periodEnd);
+  const contiguous = !reanchor && account.periodEnd !== null && account.periodEnd === p.start;
+  const prevPlan = buckets.filter(b => b.source === 'plan' && b.remaining > 0 && account.periodEnd !== null && (reanchor ? isLive(b, now) : b.expiresAt === account.periodEnd));
   const left = prevPlan.reduce((n, b) => n + b.remaining, 0);
   prevPlan.forEach(b => closed.push(b.id));
   const cap = Math.max(0, monthly * (CREDIT_RULES.rolloverCapMultiplier - 1));
@@ -135,7 +141,7 @@ export function rollPeriod(account: Account, buckets: Bucket[], now: number, opt
     created.push({ id: `plan_${isoDay(p.start)}`, source: 'plan', amount: monthly, remaining: monthly, grantedAt: p.start, expiresAt: p.end, grantKey: `plan_${isoDay(p.start)}` });
   }
   return {
-    account: { ...account, periodStart: p.start, periodEnd: p.end, usedThisPeriod: 0, overageThisPeriod: 0 },
+    account: { ...account, anchor, periodStart: p.start, periodEnd: p.end, usedThisPeriod: 0, overageThisPeriod: 0 },
     created, closed, rolled: true,
   };
 }
@@ -267,36 +273,105 @@ export function planRefund(parts: Part[], buckets: Bucket[], now: number, ledger
   return { updates, created, restored: parts.reduce((n, p) => n + p.amount, 0) };
 }
 
-// ── Allowance per plan ───────────────────────────────────────────────────────
+// ── Allowance per plan (phase 2: from billing) ───────────────────────────────
 
 export interface AllowanceInput {
   plan?: string | null;
   planTier?: string | null;
-  /** users.billing (src/lib/billing/access.ts). */
-  billing?: { item?: string | null; status?: string | null } | null;
+  /** users.billing (src/lib/billing/access.ts + functions/src/billing-status.ts). */
+  billing?: { item?: string | null; status?: string | null; country?: string | null; anchor?: unknown } | null;
   /** accessForUserDoc(...).allowed */
   accessAllowed: boolean;
 }
 
+/** Statuses that keep the plan allowance (display, fair use). New monthly grants need GRANTING. */
 const PAID = ['active', 'trialing', 'past_due', 'unpaid'];
+const GRANTING = ['active', 'trialing'];
 const TIER_PLAN: Record<string, PricingPlanId> = { EmpresaInicial: 'empresa-inicial', EmpresaNegocio: 'empresa-negocio', EmpresaMedida: 'empresa-medida' };
+/** Legacy Autoservicio subscription (50 €/mes, 100 credits per cycle — src/lib/plans.ts PARTICULARES_LEGACY_BUNDLE). */
+export const LEGACY_AUTOSERVICIO_MONTHLY = 100;
+const PLAN_IDS: PricingPlanId[] = ['estudiante', 'particular', 'abogado', 'empresa-inicial', 'empresa-negocio', 'empresa-medida'];
 
 /**
- * Monthly plan credits for a personal account (phase 1 lazy grants).
- * - Abogados (incl. Empresa tiers stored as Abogados) with access → the catalogue allowance.
- * - Particular / Estudiante only with a paid v4 subscription (`billing.item`); legacy Autoservicio
- *   credits stay in users.creditos_disponibles until the migration script moves them.
+ * Monthly plan credits for a personal account.
+ * - A v4 subscription (`billing.item`) decides the plan (estudiante / particular / abogado / empresa-*).
+ * - Abogados without a v4 subscription (legacy, grandfathered) keep the Abogado / tier allowance.
+ * - The legacy Autoservicio subscription keeps its 100 credits per cycle.
  */
 export function allowanceFor(u: AllowanceInput): { monthly: number | null; fairUse: boolean; planId: PricingPlanId | null } {
-  if (!u.accessAllowed) return { monthly: null, fairUse: false, planId: null };
+  const none = { monthly: null, fairUse: false, planId: null };
+  if (!u.accessAllowed) return none;
+  const status = String(u.billing?.status ?? '');
+  const item = u.billing?.item;
   let id: PricingPlanId | null = null;
-  if (u.plan === 'Abogados') id = (u.planTier && TIER_PLAN[u.planTier]) || 'abogado';
-  else if (u.plan === 'Autoservicio' && u.billing?.item === 'particular' && PAID.includes(String(u.billing.status))) id = 'particular';
-  else if (u.plan === 'Estudiantes' && u.billing?.item === 'estudiante' && PAID.includes(String(u.billing.status))) id = 'estudiante';
-  if (!id) return { monthly: null, fairUse: false, planId: null };
+  if (item && (PLAN_IDS as string[]).includes(item)) {
+    if (!PAID.includes(status)) return none;
+    id = item as PricingPlanId;
+  } else if (u.plan === 'Abogados') {
+    id = (u.planTier && TIER_PLAN[u.planTier]) || 'abogado';
+  } else if (u.plan === 'Autoservicio' && PAID.includes(status)) {
+    return { monthly: LEGACY_AUTOSERVICIO_MONTHLY, fairUse: false, planId: null };
+  }
+  if (!id) return none;
   const plan = planById(id);
   return { monthly: plan.creditsPerMonth, fairUse: plan.fairUse, planId: id };
 }
+
+const ms = (v: unknown): number | null => {
+  if (typeof v === 'number' && Number.isFinite(v)) return v;
+  const o = v as { toMillis?: () => number } | null;
+  return o && typeof o.toMillis === 'function' ? o.toMillis() : null;
+};
+
+export interface CreditContext {
+  allowance: ReturnType<typeof allowanceFor>;
+  /** Billing anchor for v4 subscriptions; null = calendar months (legacy accounts). */
+  anchor: number | null;
+  /** Whether a new period gets the plan grant (paid subscription, or a grandfathered legacy account). */
+  grantPlan: boolean;
+  country: CountryCode;
+  /** Firma Avocat sends per period (D3); null = none / by contract. */
+  sendsAllowance: number | null;
+}
+
+export function contextFor(u: AllowanceInput): CreditContext {
+  const allowance = allowanceFor(u);
+  const status = String(u.billing?.status ?? '');
+  const v4 = !!u.billing?.item && (PLAN_IDS as string[]).includes(String(u.billing.item));
+  const legacyAuto = !v4 && u.plan === 'Autoservicio';
+  const grantPlan = !!allowance.monthly && (v4 || legacyAuto ? GRANTING.includes(status) : true);
+  const raw = String(u.billing?.country ?? '').toUpperCase();
+  const country: CountryCode = isCountryCode(raw) ? raw as CountryCode : 'ES';
+  return {
+    allowance,
+    anchor: v4 || legacyAuto ? ms(u.billing?.anchor) : null,
+    grantPlan,
+    country,
+    sendsAllowance: allowance.planId ? monthlySendsFor(allowance.planId, country) : null,
+  };
+}
+
+// ── Signatures (D3): monthly allowance, then signature packs ─────────────────
+
+export interface SignaturePack { id: string; amount: number; remaining: number; grantedAt: number; expiresAt: number | null }
+
+export type SignatureDecision =
+  | { ok: true; source: 'allowance' | 'pack' | 'none'; packId?: string; usedAfter: number; wouldBlock: boolean }
+  | { ok: false; reason: 'signature_quota'; allowance: number; used: number };
+
+/** One Firma Avocat send: the period's allowance first, then the oldest live signature pack. */
+export function planSignatureUse(input: { allowance: number | null; used: number; packs: SignaturePack[]; now: number; mode: CreditsMode; exempt?: boolean }): SignatureDecision {
+  const allowance = input.allowance ?? 0;
+  if (input.used < allowance) return { ok: true, source: 'allowance', usedAfter: input.used + 1, wouldBlock: false };
+  const pack = input.packs
+    .filter(p => p.remaining > 0 && (p.expiresAt === null || p.expiresAt > input.now))
+    .sort((a, b) => a.grantedAt - b.grantedAt)[0];
+  if (pack) return { ok: true, source: 'pack', packId: pack.id, usedAfter: input.used, wouldBlock: false };
+  if (input.mode === 'enforce' && !input.exempt) return { ok: false, reason: 'signature_quota', allowance, used: input.used };
+  return { ok: true, source: 'none', usedAfter: input.used + 1, wouldBlock: true };
+}
+
+export const signaturePackExpiry = (ts: number) => addMonths(ts, SIGNATURE.pack.validityMonths);
 
 // ── View ─────────────────────────────────────────────────────────────────────
 
@@ -312,7 +387,7 @@ export interface CreditsView {
   nextExpiry: { amount: number; at: number } | null;
 }
 
-export function viewOf(account: Account, buckets: Bucket[], now: number, opts: { grantPlan: boolean } = { grantPlan: true }): CreditsView {
+export function viewOf(account: Account, buckets: Bucket[], now: number, opts: { grantPlan: boolean; anchor?: number | null } = { grantPlan: true }): CreditsView {
   const roll = rollPeriod(account, buckets, now, opts);
   const acc = roll.account;
   const live = withRoll(buckets, roll).filter(b => isLive(b, now));

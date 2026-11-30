@@ -231,7 +231,9 @@ export default function PricingExperience({ initialCountry, initialProfile, init
               </table>
               <p className="mt-3 text-caption text-text-muted">
                 Un envío es un documento enviado a firmar, sea cual sea el número de firmantes. El cupo se renueva cada mes y no se acumula.
-                Cada envío extra cuesta {SIGNATURE.extraSendCredits} créditos.
+                {SIGNATURE.pack.prices[country]
+                  ? ` Si lo agotas, compra un pack de ${SIGNATURE.pack.sends} envíos por ${formatPrice(country, SIGNATURE.pack.prices[country]!)}, válido 12 meses. No gasta créditos.`
+                  : ` Si lo agotas, podrás comprar packs de ${SIGNATURE.pack.sends} envíos; no gastan créditos.`}
               </p>
             </div>
             <div className="space-y-4 text-small text-text">

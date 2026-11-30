@@ -3,6 +3,9 @@ import * as admin from "firebase-admin";
 import * as cors from "cors";
 import * as express from "express";
 import { applyBillingEvent } from './billing-status';
+import { inboxEntryFor, isPackSession, isV4Subscription } from './credit-grants';
+import { cronSecret } from './contract-alerts';
+import { requestCreditsSync } from './credits-sync';
 import Stripe from "stripe";
 import jsPDF from "jspdf";
 import path from "path";
@@ -3339,11 +3342,15 @@ async function processWebhookAsync(event: Stripe.Event) {
   try {
     const db = admin.firestore();
 
-    // Subscription status → users.billing (access rule in the app). Billing-only events stop here.
+    // Subscription status → users.billing (access rule + credit engine in the app). Billing-only events
+    // stop here; every account they touched gets its credits synced (plan grant for the new period).
     try {
       let stripeForBilling: Stripe | null = null;
       try { stripeForBilling = new Stripe(resolveStripeSecretKey(), { apiVersion: '2023-10-16' }); } catch { /* no key: status from the event only */ }
-      if (await applyBillingEvent(db, stripeForBilling, event)) return;
+      const touched = new Set<string>();
+      const billingOnly = await applyBillingEvent(db, stripeForBilling, event, uid => touched.add(uid));
+      await Promise.all([...touched].map(uid => requestCreditsSync(uid)));
+      if (billingOnly) return;
     } catch (err) {
       console.error('❌ billing status update failed', event.type, (err as Error)?.message);
     }
@@ -3368,7 +3375,8 @@ async function processWebhookAsync(event: Stripe.Event) {
             },
             { merge: true },
           );
-          if (subPlan === 'Autoservicio') {
+          // Legacy Autoservicio subscription only (v4 plans carry metadata.planId; the app grants them).
+          if (subPlan === 'Autoservicio' && !isV4Subscription(session.metadata)) {
             await userRef.update({
               creditos_disponibles: admin.firestore.FieldValue.increment(100),
               creditos_consumidos: admin.firestore.FieldValue.increment(0),
@@ -3381,6 +3389,21 @@ async function processWebhookAsync(event: Stripe.Event) {
             });
           }
           console.log(`✅ Subscription activated: userId=${subUserId} plan=${subPlan}`);
+        }
+        return;
+      }
+
+      // ── Precios v4 packs (30 créditos / 5 envíos a firma): a durable inbox row, then a sync. Never a
+      //    document purchase. Idempotent: the row id is the session id. ──────────────────────────
+      if (isPackSession(session)) {
+        const entry = inboxEntryFor(session);
+        if (entry) {
+          await db.collection('credit_grants_inbox').doc(entry.key).create({
+            uid: entry.uid, kind: entry.kind, amount: entry.amount, planId: entry.planId, sessionId: entry.sessionId,
+            createdAt: admin.firestore.FieldValue.serverTimestamp(), processedAt: null,
+          }).catch(e => { if ((e as { code?: number }).code !== 6) throw e; }); // 6 = ALREADY_EXISTS (retried webhook)
+          console.log(`✅ pack ${entry.planId} recorded for ${entry.uid.slice(0, 6)}…`);
+          await requestCreditsSync(entry.uid);
         }
         return;
       }
@@ -4035,15 +4058,16 @@ async function processWebhookAsync(event: Stripe.Event) {
       console.log(`   Items en la actualización final: ${finalUpdateData.items.length}`);
       
     } else if (event.type === 'invoice.paid') {
-      // Grant 100 credits on each Autoservicio billing cycle renewal
+      // Legacy Autoservicio subscription: 100 credits per renewal (v4 plans are granted by the app).
       const invoice = event.data.object as any;
-      if (invoice.billing_reason === 'subscription_cycle' && invoice.customer) {
+      const v4 = isV4Subscription(invoice.subscription_details?.metadata ?? invoice.lines?.data?.[0]?.metadata ?? null);
+      if (invoice.billing_reason === 'subscription_cycle' && invoice.customer && !v4) {
         const customerId = String(invoice.customer);
         const userSnap = await db.collection('users')
           .where('stripe_customer_id', '==', customerId)
           .limit(1)
           .get();
-        if (!userSnap.empty) {
+        if (!userSnap.empty && userSnap.docs[0].get('plan') === 'Autoservicio') {
           const userRef = userSnap.docs[0].ref;
           await userRef.update({
             creditos_disponibles: admin.firestore.FieldValue.increment(100),
@@ -4121,11 +4145,13 @@ export const createBillingPortalSession = onRequestWithCorsAndSecrets({
 // Export the Express app as a Cloud Function
 // Increased timeout to 540s (9 minutes) to allow document generation to complete
 export const stripeWebhook = functions.https.onRequest({
-  secrets: [stripeSecretKey, stripeWebhookSecret, openaiApiKey].filter(Boolean),
+  secrets: [stripeSecretKey, stripeWebhookSecret, openaiApiKey, cronSecret].filter(Boolean),
   timeoutSeconds: 540,
   memory: '512MiB' // Increase memory for document generation
 }, webhookApp);
 
 // F3: hourly trigger for contract expiry alerts (logic in the Next.js app).
 export { contractAlertsHourly } from "./contract-alerts";
+// Empresa phase 2: daily credit grants / rollover / pending packs (logic in the Next.js app).
+export { creditsDaily } from "./credits-sync";
 export { processSignatureEvent } from "./signature-events";

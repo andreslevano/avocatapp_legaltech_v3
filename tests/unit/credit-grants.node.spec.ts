@@ -1,30 +1,31 @@
-// Webhook credit grants (functions/src/credit-grants.ts) must match the pricing catalogue.
-import { test, expect } from '@playwright/test';
-import { packGrant, PACK_CREDITS, subscriptionGrant, subscriptionProfile, V4_MONTHLY_CREDITS, V4_PLAN_TIERS } from '../../functions/src/credit-grants';
-import { PACK_CREDITS as CATALOGUE_PACK, PRICING_PLANS } from '@/lib/pricing';
+// Stripe webhook → credits (functions/src/credit-grants.ts): pack inbox rows and subscription fields.
+import { expect, test } from '@playwright/test';
+import { inboxEntryFor, isPackSession, isV4Subscription, PACKS, subscriptionFields } from '../../functions/src/credit-grants';
+import { PACK_CREDITS, SIGNATURE } from '@/lib/pricing';
 
-test('grant table = catalogue (credits per plan, tiers, pack)', () => {
-  for (const p of PRICING_PLANS) {
-    if (p.creditsPerMonth === null) { expect(V4_MONTHLY_CREDITS[p.id]).toBeUndefined(); continue; }
-    expect(V4_MONTHLY_CREDITS[p.id], p.id).toBe(p.creditsPerMonth);
-    expect(V4_PLAN_TIERS[p.id] ?? null, p.id).toBe(p.planTier);
-  }
-  expect(PACK_CREDITS).toBe(CATALOGUE_PACK);
+test('pack table = catalogue', () => {
+  expect(PACKS.pack30).toEqual({ kind: 'credits', amount: PACK_CREDITS });
+  expect(PACKS[SIGNATURE.pack.id]).toEqual({ kind: 'signatures', amount: SIGNATURE.pack.sends });
 });
 
-test('subscription grants: v4 only (legacy metadata → null), annual = 12 months', () => {
-  expect(subscriptionGrant({ planId: 'particular', interval: 'monthly' }, 'activation')).toMatchObject({ credits: 60, tipo: 'grant_subscription' });
-  expect(subscriptionGrant({ planId: 'abogado', interval: 'annual' }, 'renewal')!.credits).toBe(7200);
-  expect(subscriptionGrant({ planType: 'Autoservicio', userId: 'u' }, 'activation')).toBeNull();   // legacy 100-credit path
-  expect(subscriptionGrant({ planId: 'empresa-medida' }, 'activation')).toBeNull();
-  expect(subscriptionGrant(null, 'renewal')).toBeNull();
-  expect(subscriptionProfile({ planId: 'empresa-negocio', country: 'ES', interval: 'monthly' }))
-    .toEqual({ planTier: 'EmpresaNegocio', billingPlanId: 'empresa-negocio', billingCountry: 'ES', billingInterval: 'monthly' });
-  expect(subscriptionProfile({ planId: 'abogado' }).planTier).toBeNull();
+test('paid pack checkout → one inbox row keyed by the session (idempotent)', () => {
+  const s = { id: 'cs_1', mode: 'payment', payment_status: 'paid', metadata: { userId: 'u1', planId: 'pack30', kind: 'pack' } };
+  expect(inboxEntryFor(s)).toEqual({ key: 'pack30_cs_1', uid: 'u1', kind: 'credits', amount: 30, sessionId: 'cs_1', planId: 'pack30' });
+  expect(inboxEntryFor({ ...s, metadata: { userId: 'u1', planId: 'firmas5' } })).toMatchObject({ kind: 'signatures', amount: 5, key: 'firmas5_cs_1' });
+  expect(inboxEntryFor({ ...s, payment_status: 'unpaid' })).toBeNull();
+  expect(inboxEntryFor({ ...s, metadata: { planId: 'pack30' } })).toBeNull();           // no user
+  expect(inboxEntryFor({ ...s, client_reference_id: 'u2', metadata: { planId: 'pack30' } })?.uid).toBe('u2');
+  expect(inboxEntryFor({ ...s, metadata: { userId: 'u1', planId: 'estudiantes' } })).toBeNull(); // legacy document sale
+  expect(isPackSession({ ...s, payment_status: 'unpaid' })).toBe(true);
 });
 
-test('pack grant only for v4 pack metadata (legacy credito_topup untouched)', () => {
-  expect(packGrant({ kind: 'pack', planId: 'pack30' })).toMatchObject({ credits: 30, tipo: 'grant_pack' });
-  expect(packGrant({ documentType: 'credito_topup' })).toBeNull();
-  expect(packGrant(undefined)).toBeNull();
+test('subscription fields: plan, tier, country, interval and the anchor monthly periods run from', () => {
+  expect(subscriptionFields({
+    metadata: { planId: 'empresa-negocio', planTier: 'EmpresaNegocio', country: 'ES', interval: 'annual' },
+    billing_cycle_anchor: 1_790_000_000, current_period_end: 1_821_536_000,
+  })).toEqual({ item: 'empresa-negocio', planTier: 'EmpresaNegocio', country: 'ES', interval: 'annual', anchor: 1_790_000_000_000, currentPeriodEnd: 1_821_536_000_000 });
+  // Legacy subscription: no planId → nothing for the v4 engine.
+  expect(subscriptionFields({ metadata: { planType: 'Autoservicio' }, start_date: 10 })).toMatchObject({ item: null, interval: null, anchor: 10_000 });
+  expect(isV4Subscription({ planId: 'abogado' })).toBe(true);
+  expect(isV4Subscription({ planType: 'Autoservicio' })).toBe(false);
 });

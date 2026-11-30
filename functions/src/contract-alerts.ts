@@ -7,7 +7,7 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import { defineSecret, defineString } from "firebase-functions/params";
 import * as logger from "firebase-functions/logger";
 
-const cronSecret = defineSecret("CRON_SECRET");
+export const cronSecret = defineSecret("CRON_SECRET");
 const alertsUrl = defineString("CONTRACT_ALERTS_URL", {
   default: "https://ssravocatlegaltechv3-xph64x4ova-uc.a.run.app/api/cron/contract-alerts",
 });
