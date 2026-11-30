@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 import { planMigration, summarize } from '@/lib/credits/migration';
 import { packExpiry } from '@/lib/credits/core';
+import { buildReport } from '@/lib/credits/report';
 
 const NOW = Date.UTC(2026, 11, 1);
 
@@ -28,4 +29,22 @@ test('nothing to migrate → null; bad values are 0; legacy subscribers are repo
   expect(sub).toMatchObject({ legacySubscriber: true, buckets: [] });
   const s = summarize([sub, planMigration({ uid: 'f', plan: 'Autoservicio', creditos_disponibles: 5 }, [], NOW)!]);
   expect(s).toEqual({ users: 2, credits: 5, legacySubscribers: 1, byPlan: { Autoservicio: { users: 2, credits: 5 } } });
+});
+
+
+test('admin report: usage by action and plan; refunds and grants are not usage', () => {
+  const r = buildReport([
+    { action: 'consulta', plan: 'Abogados', cost: 1, status: 'shadow', actorUid: 'a' },
+    { action: 'consulta', plan: 'Abogados', cost: 1, status: 'shadow', actorUid: 'b', wouldBlock: true },
+    { action: 'documento', plan: 'Abogados', cost: 3, status: 'refunded', actorUid: 'a' },
+    { action: 'documento', plan: 'Autoservicio', cost: 3, status: 'charged', actorUid: 'c' },
+    { action: 'grant_welcome', delta: 20, status: 'grant' },
+    { action: 'documento', delta: 3, status: 'refund' },
+  ]);
+  expect(r.lines).toEqual([
+    { action: 'documento', plan: 'Autoservicio', count: 1, credits: 3, refunded: 0, wouldBlock: 0, users: 1 },
+    { action: 'consulta', plan: 'Abogados', count: 2, credits: 2, refunded: 0, wouldBlock: 1, users: 2 },
+    { action: 'documento', plan: 'Abogados', count: 1, credits: 0, refunded: 1, wouldBlock: 0, users: 1 },
+  ]);
+  expect(r.totals).toEqual({ count: 4, credits: 5, refunded: 1, wouldBlock: 1, users: 3 });
 });

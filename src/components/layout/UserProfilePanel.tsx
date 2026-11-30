@@ -10,7 +10,7 @@ import { auth, db } from '@/lib/firebase';
 import type { UserPlan } from '@/lib/auth';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { canUseContracts } from '@/lib/contracts/config';
-import { X } from 'lucide-react';
+import { Coins, X } from 'lucide-react';
 import ThemeSwitch from '@/components/settings/ThemeSwitch';
 import CreditBalance from '@/components/credits/CreditBalance';
 
@@ -266,6 +266,17 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
               <path strokeLinecap="round" strokeLinejoin="round" d="M12 3v17.25m0 0c-1.472 0-2.882.265-4.185.75M12 20.25c1.472 0 2.882.265 4.185.75M18.75 4.97A48.416 48.416 0 0012 4.5c-2.291 0-4.545.16-6.75.47m13.5 0c1.01.143 2.01.317 3 .52m-3-.52l2.62 10.726c.122.499-.106 1.028-.589 1.202a5.988 5.988 0 01-2.031.352 5.988 5.988 0 01-2.031-.352c-.483-.174-.711-.703-.59-1.202L18.75 4.971zm-16.5.52c.99-.203 1.99-.377 3-.52m0 0l2.62 10.726c.122.499-.106 1.028-.589 1.202a5.989 5.989 0 01-2.031.352 5.989 5.989 0 01-2.031-.352c-.483-.174-.711-.703-.59-1.202L5.25 4.971z" />
             </svg>
             Revisión legal <span className="ml-auto text-label uppercase tracking-widest text-text-muted">Admin</span>
+          </Link>
+        )}
+
+        {(userDoc as unknown as { isAdmin?: boolean }).isAdmin === true && (
+          <Link
+            href="/admin/creditos"
+            onClick={onClose}
+            className="flex items-center gap-3 px-3 py-2 rounded-lg text-caption font-sans text-text hover:text-text-heading hover:bg-surface-muted transition-colors"
+          >
+            <Coins size={16} aria-hidden className="flex-shrink-0" />
+            Consumo de créditos <span className="ml-auto text-label uppercase tracking-widest text-text-muted">Admin</span>
           </Link>
         )}
 
