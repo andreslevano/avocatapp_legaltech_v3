@@ -3,6 +3,8 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { authAdmin, db } from '@/lib/firebase-admin';
 import { requireCaller } from '@/lib/data-requests/server';
 import { WELCOME_CREDITS } from '@/lib/pricing';
+import { creditsMode, grant } from '@/lib/credits/server';
+import { welcomeExpiry } from '@/lib/credits/core';
 
 export const dynamic = 'force-dynamic';
 
@@ -32,5 +34,13 @@ export async function POST(req: NextRequest) {
     });
     return true;
   });
+  // Credit engine (shadow/enforce): the same 20 credits as a welcome bucket, valid 12 months (D1).
+  // users.creditos_disponibles stays the legacy balance until the migration (scripts/credits).
+  if (granted && creditsMode() !== 'off') {
+    const now = Date.now();
+    await grant({ kind: 'user', uid: caller.uid }, {
+      id: 'welcome', source: 'welcome', amount: WELCOME_CREDITS, grantedAt: now, expiresAt: welcomeExpiry(now), grantKey: 'welcome',
+    }, 'Créditos de bienvenida').catch(e => console.error('[bienvenida] engine grant', (e as Error).message));
+  }
   return NextResponse.json({ granted, credits: granted ? WELCOME_CREDITS : 0 });
 }
