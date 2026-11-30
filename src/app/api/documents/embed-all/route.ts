@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db, authAdmin, storage } from '@/lib/firebase-admin';
+import { resolveSpace } from '@/lib/orgs/server';
 import { generateEmbedding } from '@/lib/vertex-embeddings';
 import { pdfText } from '@/lib/pdf-text';
 
@@ -58,7 +59,7 @@ export async function POST(req: NextRequest) {
   // Fetch all docs for this user, filter client-side to avoid composite index requirement
   const snap = await db()
     .collection('documents')
-    .where('userId', '==', uid)
+    .where('userId', '==', (await resolveSpace(uid)).ownerKey)   // the active space's documents
     .get();
 
   const allDocs = snap.docs.filter(d => d.data().embeddingStatus !== 'done');

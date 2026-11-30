@@ -9,6 +9,7 @@ import { pdfText } from '@/lib/pdf-text';
 import { paymentGate } from '@/lib/billing/server';
 import { chargeForRequest, isChargeResponse } from '@/lib/credits/route';
 import { orgNdaTemplateFor } from '@/lib/org-templates';
+import { ownsRecord, resolveSpace, type SpaceCtx } from '@/lib/orgs/server';
 
 // ── CORS ─────────────────────────────────────────────────────────────────────
 // agent-v2 is called directly from the browser to the Cloud Run URL (bypassing
@@ -126,9 +127,11 @@ const TOOLS: Anthropic.Tool[] = [
 async function executeTool(
   name: string,
   input: Record<string, unknown>,
-  uid: string,
+  space: SpaceCtx,
   userCountry: string = 'España',
 ): Promise<unknown> {
+  // Owner key of the active space (uid, or 'org:{orgId}'); scope 'assigned' members see only theirs.
+  const owner = space.ownerKey;
   try {
     switch (name) {
       case 'buscar_casos': {
@@ -142,8 +145,8 @@ async function executeTool(
           archivado: 'archived', archivados: 'archived',
         };
 
-        const snap = await db().collection('cases').where('userId', '==', uid).get();
-        const all = snap.docs.map(d => ({ id: d.id, ...d.data() }) as Record<string, unknown>);
+        const snap = await db().collection('cases').where('userId', '==', owner).get();
+        const all = snap.docs.map(d => ({ id: d.id, ...d.data() }) as Record<string, unknown>).filter(c => ownsRecord(space, c));
 
         // Broad terms → return all cases (let Claude filter by status/type)
         const BROAD_TERMS = ['todos', 'todas', 'mis casos', 'mis expedientes', 'lista', 'listar', ''];
@@ -190,10 +193,10 @@ async function executeTool(
         if (!caseId) return { error: 'case_id es requerido' };
         const snap = await db()
           .collection('documents')
-          .where('userId', '==', uid)
+          .where('userId', '==', owner)
           .where('caseId', '==', caseId)
           .get();
-        const docs = snap.docs.map(d => {
+        const docs = snap.docs.filter(d => ownsRecord(space, d.data())).map(d => {
           const data = d.data();
           return {
             id: d.id,
@@ -240,6 +243,8 @@ async function executeTool(
               return {
                 id: d.id,
                 userId: data.userId as string,
+                assignees: data.assignees as string[] | undefined,
+                createdBy: data.createdBy as string | undefined,
                 name: data.name as string,
                 type: data.type as string,
                 caseId: (data.caseId as string | null) ?? null,
@@ -248,10 +253,10 @@ async function executeTool(
                 score: data.score as number | undefined,
               };
             })
-            .filter(d => d.userId === uid)
+            .filter(d => ownsRecord(space, d))
             .filter(d => !caseFilter || d.caseId === caseFilter)
             .slice(0, 5)
-            .map(({ userId, ...rest }) => { void userId; return rest; });
+            .map(({ userId, assignees, createdBy, ...rest }) => { void userId; void assignees; void createdBy; return rest; });
 
           return results.length > 0
             ? results
@@ -422,6 +427,9 @@ export async function POST(req: NextRequest) {
   }
   const unpaid = await paymentGate(uid, callerEmail, CORS_HEADERS);
   if (unpaid) return unpaid;
+  // Active space (phase 3): personal or an Empresa. Data, history, templates and credits follow it.
+  const space = await resolveSpace(uid);
+  if (space.org) orgTemplate = orgNdaTemplateFor(callerEmail ?? '', space.org);
 
   const { message, caseId, convId, documents } = (await req.json()) as {
     message: string;
@@ -470,7 +478,7 @@ export async function POST(req: NextRequest) {
   // Load user plan + country from Firestore (don't trust client-supplied values)
   const userSnap = await db().collection('users').doc(uid).get();
   const userData = userSnap.data() ?? {};
-  const userPlan = (userData.plan as 'Abogados' | 'Estudiantes' | 'Autoservicio') ?? 'Autoservicio';
+  const userPlan = space.org ? 'Abogados' : ((userData.plan as 'Abogados' | 'Estudiantes' | 'Autoservicio') ?? 'Autoservicio');
   const userCountry = (userData.country as string) || 'España';
 
   // Load full case context when caseId is provided
@@ -478,7 +486,7 @@ export async function POST(req: NextRequest) {
   if (caseId) {
     try {
       const caseSnap = await db().collection('cases').doc(caseId).get();
-      if (caseSnap.exists && caseSnap.data()?.userId === uid) {
+      if (caseSnap.exists && ownsRecord(space, caseSnap.data())) {
         const cd = caseSnap.data()!;
         fullCaseContext = {
           id: caseId,
@@ -497,20 +505,26 @@ export async function POST(req: NextRequest) {
   }
 
   // Load or create conversation
-  const convsRef = db().collection('users').doc(uid).collection('conversations');
+  // Personal: users/{uid}/conversations. Empresa: orgs/{orgId}/conversations (the org keeps them).
+  const convsRef = space.org
+    ? db().collection('orgs').doc(space.org.id).collection('conversations')
+    : db().collection('users').doc(uid).collection('conversations');
   let convRef: FirebaseFirestore.DocumentReference;
   let storedMessages: StoredMessage[] = [];
 
-  if (convId) {
+  if (convId && /^[A-Za-z0-9_-]{1,64}$/.test(convId)) {
     convRef = convsRef.doc(convId);
     const snap = await convRef.get();
-    if (snap.exists) {
+    if (snap.exists && (!space.org || snap.get('userId') === uid)) {
       storedMessages = (snap.data()?.messages as StoredMessage[]) ?? [];
+    } else if (snap.exists) {
+      return new Response('Not found', { status: 404, headers: CORS_HEADERS });
     }
   } else {
     convRef = convsRef.doc();
     await convRef.set({
       uid,
+      ...(space.org ? { userId: uid, orgId: space.org.id } : {}),
       caseId: caseId ?? null,
       agentVersion: 'v2',
       title: (message || fullMessage).slice(0, 60),
@@ -615,7 +629,7 @@ REGLA DE ORGANIZACIÓN — MOBIFORWORK S.L.: esta organización tiene un Acuerdo
             } catch {
               parsedInput = {};
             }
-            const result = await executeTool(tu.name, parsedInput, uid, userCountry);
+            const result = await executeTool(tu.name, parsedInput, space, userCountry);
             const resultStr = JSON.stringify(result);
 
             emit({ type: 'tool_end', id: tu.id, name: tu.name, result: resultStr });

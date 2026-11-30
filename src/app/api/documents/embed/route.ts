@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { FieldValue } from 'firebase-admin/firestore';
 import { db, authAdmin, storage } from '@/lib/firebase-admin';
+import { ownsRecord, resolveSpace } from '@/lib/orgs/server';
 import { generateEmbedding } from '@/lib/vertex-embeddings';
 import { pdfText } from '@/lib/pdf-text';
 
@@ -60,7 +61,7 @@ export async function POST(req: NextRequest) {
 
   const docRef = db().collection('documents').doc(docId);
   const snap = await docRef.get();
-  if (!snap.exists || snap.data()?.userId !== uid) {
+  if (!snap.exists || !ownsRecord(await resolveSpace(uid), snap.data())) {
     return NextResponse.json({ ok: false, error: 'not_found' }, { status: 404 });
   }
 

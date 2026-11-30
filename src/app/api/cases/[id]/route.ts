@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFirestore } from 'firebase-admin/firestore';
 import { authAdmin, getAdmin } from '@/lib/firebase-admin';
+import { ownsRecord, resolveSpace } from '@/lib/orgs/server';
 
 export const runtime = 'nodejs';
 
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest, ctx: RouteContext) {
     }
 
     const data = snap.data()!;
-    if (data.userId !== uid) {
+    if (!ownsRecord(await resolveSpace(uid), data)) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -57,7 +58,7 @@ export async function PATCH(req: NextRequest, ctx: RouteContext) {
     if (!snap.exists) {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
-    if (snap.data()!.userId !== uid) {
+    if (!ownsRecord(await resolveSpace(uid), snap.data(), 'write')) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 
@@ -90,7 +91,7 @@ export async function DELETE(req: NextRequest, ctx: RouteContext) {
     if (!snap.exists) {
       return NextResponse.json({ error: 'Not found' }, { status: 404 });
     }
-    if (snap.data()!.userId !== uid) {
+    if (!ownsRecord(await resolveSpace(uid), snap.data(), 'write')) {
       return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
     }
 

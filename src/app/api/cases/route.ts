@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getFirestore } from 'firebase-admin/firestore';
 import { authAdmin, getAdmin } from '@/lib/firebase-admin';
+import { ownsRecord, resolveSpace } from '@/lib/orgs/server';
+import { spaceFields } from '@/lib/orgs/core';
 
 export const runtime = 'nodejs';
 
@@ -21,14 +23,15 @@ export async function GET(req: NextRequest) {
 
   try {
     const db = getFirestore(getAdmin());
+    const space = await resolveSpace(uid);   // personal, or the active Empresa (phase 3)
     const snap = await db
       .collection('cases')
-      .where('userId', '==', uid)
+      .where('userId', '==', space.ownerKey)
       .orderBy('updatedAt', 'desc')
       .limit(100)
       .get();
 
-    const cases = snap.docs.map(d => ({ id: d.id, ...d.data() }));
+    const cases = snap.docs.filter(d => ownsRecord(space, d.data())).map(d => ({ id: d.id, ...d.data() }));
     return NextResponse.json({ cases });
   } catch (err) {
     console.error('[api/cases GET]', err);
@@ -50,9 +53,13 @@ export async function POST(req: NextRequest) {
 
     const db = getFirestore(getAdmin());
     const now = new Date();
+    const space = await resolveSpace(uid);
+    if (space.org && !['owner', 'admin', 'editor'].includes(space.member!.role)) {
+      return NextResponse.json({ error: 'Tu rol en la empresa es de solo lectura.' }, { status: 403 });
+    }
 
     const docRef = await db.collection('cases').add({
-      userId: uid,
+      ...spaceFields(space.space, uid),
       title: title.trim(),
       type: type ?? 'otro',
       status: status ?? 'active',
