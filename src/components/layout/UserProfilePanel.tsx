@@ -10,9 +10,13 @@ import { auth, db } from '@/lib/firebase';
 import type { UserPlan } from '@/lib/auth';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { canUseContracts } from '@/lib/contracts/config';
-import { Coins, GraduationCap, X } from 'lucide-react';
+import { Building2, Coins, GraduationCap, Users, X } from 'lucide-react';
 import ThemeSwitch from '@/components/settings/ThemeSwitch';
 import CreditBalance from '@/components/credits/CreditBalance';
+import SpaceSwitcher from '@/components/orgs/SpaceSwitcher';
+import { useSpace } from '@/contexts/SpaceContext';
+import { ROLE_LABEL, TIER_PLAN } from '@/lib/orgs/core';
+import { planById } from '@/lib/pricing';
 
 // ── Plan metadata ──────────────────────────────────────────────────
 
@@ -65,6 +69,7 @@ interface UserProfilePanelProps {
 
 export default function UserProfilePanel({ open, onClose, anchorRect }: UserProfilePanelProps) {
   const { user, userDoc } = useAppAuth();
+  const { org, member, canManage } = useSpace();
   const router = useRouter();
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -169,8 +174,24 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
         </div>
       </div>
 
+      {/* ── Espacio: personal / Empresa (only for people in an organisation or with a proposal) ── */}
+      <SpaceSwitcher onSwitched={onClose} />
+
+      {/* ── Empresa (org space) ── */}
+      {org && (
+        <div className="mx-4 my-3 px-3.5 py-3 rounded-xl border bg-accent-subtle border-accent-border">
+          <div className="flex items-center gap-2 mb-1">
+            <Building2 size={14} aria-hidden className="text-accent-text" />
+            <span className="text-caption font-sans font-semibold text-accent-text truncate">{org.name}</span>
+          </div>
+          <p className="text-caption text-text-muted leading-snug">
+            {planById(TIER_PLAN[org.planTier]).name}{member ? ` · ${ROLE_LABEL[member.role]}` : ''}
+          </p>
+        </div>
+      )}
+
       {/* ── Plan ── */}
-      {planMeta && (
+      {!org && planMeta && (
         <div className={`mx-4 my-3 px-3.5 py-3 rounded-xl border ${planMeta.bg}`}>
           <div className="flex items-center justify-between mb-1">
             <span className={`text-caption font-sans font-semibold ${planMeta.color}`}>{planMeta.label}</span>
@@ -243,7 +264,29 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
           Ver perfil completo
         </Link>
 
-        {userDoc.plan === 'Estudiantes' && (
+        {org && canManage && (
+          <Link
+            href="/empresa/usuarios"
+            onClick={onClose}
+            className="flex items-center gap-3 px-3 py-2 rounded-lg text-caption font-sans text-text hover:text-text-heading hover:bg-surface-muted transition-colors"
+          >
+            <Users size={16} aria-hidden className="flex-shrink-0" />
+            Usuarios y accesos
+          </Link>
+        )}
+
+        {org && canManage && (
+          <Link
+            href="/empresa/consumo"
+            onClick={onClose}
+            className="flex items-center gap-3 px-3 py-2 rounded-lg text-caption font-sans text-text hover:text-text-heading hover:bg-surface-muted transition-colors"
+          >
+            <Coins size={16} aria-hidden className="flex-shrink-0" />
+            Consumo de créditos
+          </Link>
+        )}
+
+        {!org && userDoc.plan === 'Estudiantes' && (
           <Link
             href="/verificacion-estudiante"
             onClick={onClose}
@@ -302,7 +345,7 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
           </Link>
         )}
 
-        <Link
+        {!org && <Link
           href="/onboarding?mode=change"
           onClick={onClose}
           className="flex items-center gap-3 px-3 py-2 rounded-lg text-caption font-sans text-text hover:text-text-heading hover:bg-surface-muted transition-colors"
@@ -311,7 +354,7 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
             <path strokeLinecap="round" strokeLinejoin="round" d="M7.5 21L3 16.5m0 0L7.5 12M3 16.5h13.5m0-13.5L21 7.5m0 0L16.5 12M21 7.5H7.5" />
           </svg>
           Cambiar plan
-        </Link>
+        </Link>}
 
         <button
           onClick={handleLogout}

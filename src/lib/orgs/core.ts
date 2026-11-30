@@ -6,6 +6,7 @@
 // keeps no access: data never mixes (scope §5) and no backfill is needed (existing docs stay personal).
 
 import { planById, SEATS, SIGNATURE, type PricingPlanId } from '@/lib/pricing';
+import { accessForUserDoc, type Access } from '@/lib/billing/access';
 
 export type OrgRole = 'owner' | 'admin' | 'editor' | 'viewer';
 export type OrgScope = 'all' | 'assigned';
@@ -257,3 +258,12 @@ export const cleanCreditLimit = (v: unknown): number | null | undefined => {
 
 export const labelFor = (o: Pick<Org, 'labels'> | null | undefined, k: keyof OrgLabels) =>
   o?.labels?.[k]?.trim() || ({ clients: 'Clientes', partners: 'Partners', providers: 'Proveedores' } as const)[k];
+
+// ── Access (payment) ─────────────────────────────────────────────────────────
+
+/** Org access follows the organisation's own billing (same rule as a personal Abogados account). */
+export function orgAccessFor(o: { billing?: Record<string, unknown> | null; createdAt?: unknown } | null | undefined): Access {
+  if (!o) return { allowed: false, reason: 'canceled' };
+  const b = o.billing ?? null;
+  return accessForUserDoc({ plan: 'Abogados', billing: b, createdAt: o.createdAt ?? null, stripe_customer_id: (b as { customerId?: string } | null)?.customerId ?? null });
+}

@@ -23,6 +23,9 @@ import FairUseBanner from '@/components/credits/FairUseBanner';
 import OutOfCreditsSheet from '@/components/credits/OutOfCreditsSheet';
 import { accessForUserDoc } from '@/lib/billing/access';
 import { isPilotUser } from '@/lib/pilot-users';
+import { orgAccessFor } from '@/lib/orgs/core';
+import { SpaceProvider, useOrgSpaceState } from '@/contexts/SpaceContext';
+import OrgBlockedNotice from '@/components/orgs/OrgBlockedNotice';
 
 const LAWYER_ONLY_PATHS = ['/panel', '/cases'];
 
@@ -39,6 +42,8 @@ interface AppShellClientProps {
 export default function AppShellClient({ children }: AppShellClientProps) {
   const [user,    setUser]    = useState<User | null>(null);
   const [userDoc, setUserDoc] = useState<UserDoc | null>(null);
+  const [rawDoc,  setRawDoc]  = useState<(UserDoc & { activeSpace?: unknown }) | null>(null);
+  const [fbUser,  setFbUser]  = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const router   = useRouter();
   const pathname = usePathname();
@@ -62,24 +67,8 @@ export default function AppShellClient({ children }: AppShellClientProps) {
         if (!snap.exists()) { router.push('/onboarding'); return; }
         const data = snap.data() as UserDoc;
         if (!data.plan || !data.onboardingComplete) { router.push('/onboarding'); return; }
-
-        // Payment (src/lib/billing/access.ts): a new paid plan that never completed checkout, a
-        // cancelled subscription or a failed payment past the 7-day grace goes to /pago. The paid
-        // API routes apply the same rule on the server.
-        const access = accessForUserDoc(data as unknown as Record<string, unknown>, { pilot: isPilotUser(fbUser.email) });
-        if (!access.allowed) { router.replace('/pago'); return; }
-
-        // Guard: redirect non-Abogados away from lawyer-only routes.
-        // Keep showing spinner (don't call setLoading(false)) until redirect
-        // completes so dashboard content never renders for wrong plan.
-        if (isLawyerOnlyPath(pathnameRef.current ?? '') && data.plan !== 'Abogados') {
-          router.replace('/agent');
-          return;
-        }
-
-        setUser(fbUser);
-        setUserDoc(data);
-        setLoading(false);
+        setFbUser(fbUser);
+        setRawDoc(data);
       });
     });
 
@@ -88,6 +77,39 @@ export default function AppShellClient({ children }: AppShellClientProps) {
       if (unsubDoc) unsubDoc();
     };
   }, [router]);
+
+  // Active space (phase 3): personal, or an Empresa where the membership is active.
+  const orgSpace = useOrgSpaceState(fbUser?.uid ?? null, rawDoc?.activeSpace);
+  const orgBlocked = !!orgSpace.org && !orgAccessFor(orgSpace.org).allowed;
+
+  useEffect(() => {
+    if (!fbUser || !rawDoc || orgSpace.loading) return;
+    // In an Empresa space the person works with the organisation's plan (Abogados + tier), whatever
+    // their personal plan is; their personal profile, credits and data stay untouched.
+    const effective: UserDoc = orgSpace.org
+      ? { ...rawDoc, plan: 'Abogados', ...({ planTier: orgSpace.org.planTier } as object) }
+      : rawDoc;
+
+    if (!orgSpace.org) {
+      // Payment (src/lib/billing/access.ts): a new paid plan that never completed checkout, a
+      // cancelled subscription or a failed payment past the 7-day grace goes to /pago. The paid
+      // API routes apply the same rule on the server. (An Empresa space follows the org's billing.)
+      const access = accessForUserDoc(rawDoc as unknown as Record<string, unknown>, { pilot: isPilotUser(fbUser.email) });
+      if (!access.allowed) { router.replace('/pago'); return; }
+    }
+
+    // Guard: redirect non-Abogados away from lawyer-only routes.
+    // Keep showing spinner (don't call setLoading(false)) until redirect
+    // completes so dashboard content never renders for wrong plan.
+    if (isLawyerOnlyPath(pathnameRef.current ?? '') && effective.plan !== 'Abogados') {
+      router.replace('/agent');
+      return;
+    }
+
+    setUser(fbUser);
+    setUserDoc(effective);
+    setLoading(false);
+  }, [fbUser, rawDoc, orgSpace.loading, orgSpace.org, router]);
 
   // Preview by domain needs email_verified in the ID token (src/lib/preview.ts). Firebase only
   // refreshes tokens hourly, so right after verifying the server would still say "No disponible en
@@ -123,6 +145,7 @@ export default function AppShellClient({ children }: AppShellClientProps) {
   return (
     <UiThemeProvider value={theme}>
     <AppAuthProvider user={user} userDoc={userDoc}>
+    <SpaceProvider user={user} org={orgSpace.org} member={orgSpace.member}>
       <SidebarProvider>
         <DocumentsWorkspaceProvider>
           <ImportJobsProvider>
@@ -133,7 +156,10 @@ export default function AppShellClient({ children }: AppShellClientProps) {
               <PreviewVerifyBanner />
               <PaymentGraceBanner userDoc={userDoc} />
               <FairUseBanner user={user} />
-              {children}
+              {/* Switching space remounts the page, so it loads the new space's data. */}
+              {orgBlocked
+                ? <OrgBlockedNotice orgName={orgSpace.org!.name} />
+                : <div key={orgSpace.org?.id ?? 'personal'} className="contents">{children}</div>}
             </main>
           </div>
           <SignatureNotifier />
@@ -143,6 +169,7 @@ export default function AppShellClient({ children }: AppShellClientProps) {
           </ImportJobsProvider>
         </DocumentsWorkspaceProvider>
       </SidebarProvider>
+    </SpaceProvider>
     </AppAuthProvider>
     </UiThemeProvider>
   );

@@ -13,7 +13,6 @@ import { FieldValue, type Transaction } from 'firebase-admin/firestore';
 import { authAdmin, db } from '@/lib/firebase-admin';
 import { emailConfigured, sendEmail } from '@/lib/email';
 import { hashToken, isTokenShape, newToken } from '@/lib/data-requests/token';
-import { accessForUserDoc, type Access } from '@/lib/billing/access';
 import {
   ACCEPT_MESSAGE, canAccept, canChangeMember, canManage, cleanCreditLimit, cleanDomains, domainOf, INVITE_TTL_DAYS, inviteExpiry, inviteState,
   isEmail, isOrgTier, isPublicDomain, isValidOrgId, orgOwnerKey, parseSpace, PERSONAL, proposalTargets, ROLES, seatCheck,
@@ -76,10 +75,6 @@ export async function getMember(orgId: string, uid: string) {
   return s.exists ? memberFrom(uid, s.data()!) : null;
 }
 
-/** Org access follows its own billing (same rule as a personal Abogados account). */
-export function orgAccess(o: { billing?: Record<string, unknown> | null; createdAt?: unknown }): Access {
-  return accessForUserDoc({ plan: 'Abogados', billing: o.billing ?? null, createdAt: o.createdAt ?? null, stripe_customer_id: (o.billing as { customerId?: string } | null)?.customerId ?? null });
-}
 
 // ── The active space ─────────────────────────────────────────────────────────
 
