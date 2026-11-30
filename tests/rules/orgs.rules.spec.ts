@@ -103,6 +103,8 @@ test('roles: editors create and edit; viewers only read; creator/owner key/org c
   await assertFails(setDoc(doc(as('editor'), 'cases/new4'), { ...ok, userId: 'editor' }));                  // key ≠ org
   await assertFails(setDoc(doc(as('outsider'), 'cases/new5'), { ...ok, createdBy: 'outsider' }));
   await assertFails(setDoc(doc(as('editor'), 'cases/new6'), { ...ok, assignees: ['editor'] }));             // server-only
+  await assertFails(setDoc(doc(as('editor'), 'documents/a1'), { ...ok, name: 'x', caseId: 'orgCaseA', assignees: ['editor'] }));   // not the case's list
+  await assertSucceeds(setDoc(doc(as('editor'), 'documents/a2'), { ...ok, name: 'x', caseId: 'orgCaseA', assignees: ['assigned'] })); // copy of the case's
   await assertFails(setDoc(doc(as('editor'), 'cases/new7'), { userId: 'editor', orgId: 'acme01', title: 'mixed' }));
   await assertSucceeds(updateDoc(doc(as('editor'), 'cases/orgCaseB'), { title: 'B2' }));
   await assertFails(updateDoc(doc(as('viewer'), 'cases/orgCaseB'), { title: 'B3' }));

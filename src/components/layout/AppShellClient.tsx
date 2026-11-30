@@ -26,6 +26,7 @@ import { isPilotUser } from '@/lib/pilot-users';
 import { orgAccessFor } from '@/lib/orgs/core';
 import { SpaceProvider, useOrgSpaceState } from '@/contexts/SpaceContext';
 import OrgBlockedNotice from '@/components/orgs/OrgBlockedNotice';
+import { takePendingInvite } from '@/lib/orgs/pending-invite';
 
 const LAWYER_ONLY_PATHS = ['/panel', '/cases'];
 
@@ -77,6 +78,13 @@ export default function AppShellClient({ children }: AppShellClientProps) {
       if (unsubDoc) unsubDoc();
     };
   }, [router]);
+
+  // An Empresa invite opened while signed out: back to it once the person is in the app.
+  useEffect(() => {
+    if (!rawDoc) return;
+    const t = takePendingInvite();
+    if (t) router.push(`/empresa/invitacion/${t}`);
+  }, [rawDoc, router]);
 
   // Active space (phase 3): personal, or an Empresa where the membership is active.
   const orgSpace = useOrgSpaceState(fbUser?.uid ?? null, rawDoc?.activeSpace);

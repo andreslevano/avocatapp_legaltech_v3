@@ -14,6 +14,7 @@ import {
   type DocumentRecord,
 } from '@/lib/storage-client';
 import AppHeader from '@/components/layout/AppHeader';
+import CaseAssignees from '@/components/orgs/CaseAssignees';
 import { Button } from '@/components/ui/Button';
 import type { Timestamp } from 'firebase/firestore';
 import type { OcrPdfProgress } from '@/lib/ocr-pdf-client';
@@ -394,6 +395,9 @@ export default function CaseDetailPage() {
 
       <div className="flex-1 overflow-y-auto p-4 md:p-6">
         <div className="max-w-4xl mx-auto space-y-5">
+
+          {/* ── Empresa: who works on this case (owner/admin assign; scope "Solo casos asignados") ── */}
+          {caseDoc.orgId && <CaseAssignees caseId={caseDoc.id} assignees={caseDoc.assignees ?? []} />}
 
           {/* ── Case info ─────────────────────────────────── */}
           <div className="bg-surface border border-border rounded-xl p-5">

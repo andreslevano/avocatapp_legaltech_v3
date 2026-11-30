@@ -1,6 +1,14 @@
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
 import { getOwnedDocs, ownerFields, storageRootFor, watchOwnedDocs } from '@/lib/space/client';
 import { isOrgOwnerKey } from '@/lib/orgs/core';
+
+/** Empresa case documents carry the case's assignees (scope 'assigned'; rules accept only an exact copy). */
+async function caseAssignees(key: string, caseId: string | null | undefined): Promise<{ assignees?: string[] }> {
+  if (!db || !caseId || !isOrgOwnerKey(key)) return {};
+  const c = await getDoc(firestoreDoc(db, 'cases', caseId)).catch(() => null);
+  const a = c?.exists() ? c.get('assignees') : undefined;
+  return Array.isArray(a) ? { assignees: a as string[] } : {};
+}
 import {
   collection, addDoc, serverTimestamp, where,
   updateDoc, deleteDoc, doc as firestoreDoc, getDoc,
@@ -104,6 +112,7 @@ export async function saveDocumentToStorage(params: {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   const firestorePayload: Record<string, unknown> = {
     ...ownerFields(userId),
+    ...(await caseAssignees(userId, caseId)),
     caseId: caseId ?? null,
     name,
     type: ext,
@@ -153,6 +162,7 @@ export async function uploadDocument(
 
   const docRef = await addDoc(collection(db, 'documents'), {
     ...ownerFields(userId),
+    ...(await caseAssignees(userId, caseId)),
     caseId: caseId ?? null,
     name: file.name,
     type: ext.toLowerCase(),

@@ -35,10 +35,15 @@ service cloud.firestore {
     function orgShared(d) {
       return 'orgId' in d && isOrgMember(d.orgId);
     }
-    // A new org record: owner key, creator, write role; no server-only fields.
+    // A new org record: owner key, creator, write role. `assignees` only as a copy of its case's list
+    // (a document uploaded into an assigned case stays visible to the people on that case).
     function orgCreate(d) {
       return 'orgId' in d && d.orgId is string && d.userId == 'org:' + d.orgId
-        && d.createdBy == request.auth.uid && orgCanWrite(d.orgId) && !('assignees' in d);
+        && d.createdBy == request.auth.uid && orgCanWrite(d.orgId)
+        && (!('assignees' in d) || ('caseId' in d && d.caseId is string
+            && exists(/databases/$(database)/documents/cases/$(d.caseId))
+            && get(/databases/$(database)/documents/cases/$(d.caseId)).data.get('orgId', '') == d.orgId
+            && get(/databases/$(database)/documents/cases/$(d.caseId)).data.get('assignees', []) == d.assignees));
     }
     // An org record edit: write role, and the owner key / org / creator / assignees don't move.
     function orgUpdate() {
