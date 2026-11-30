@@ -131,6 +131,7 @@ export default function OrgUsersPage() {
                 </label>
                 <Button icon={UserPlus} loading={busy === 'invite'} disabled={!invite.email.trim() || !seats!.canInvite} onClick={sendInvite}>Invitar</Button>
               </div>
+              <p className="text-caption text-text-muted">Solo para tu equipo: ocupa plaza y gasta créditos de la empresa. Para clientes, partners o proveedores usa <a href="/empresa/externos" className="text-accent-text underline">Externos</a> (no ocupan plaza y solo ven lo que compartes).</p>
               <p className="text-caption text-text-muted">Editor: crea y edita. Lector: solo consulta. Administrador: además gestiona usuarios y créditos. «Solo casos asignados» limita casos, documentos, contratos y firmas a los que le asignes.</p>
               {lastLink && (
                 <div className="flex items-center gap-2">

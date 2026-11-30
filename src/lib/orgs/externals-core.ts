@@ -20,7 +20,9 @@ export function relationshipLabel(org: Pick<Org, 'labels'> | null | undefined, r
   if (plural) return p;
   const custom = org?.labels?.[LABEL_KEY[r]]?.trim();
   if (!custom) return ({ client: 'Cliente', partner: 'Partner', provider: 'Proveedor' } as const)[r];
-  return p.replace(/es$/i, '').replace(/s$/i, '') || p;
+  // Spanish plural → singular: "Proveedores" → "Proveedor", "Pacientes" → "Paciente", "Socios" → "Socio".
+  if (/[lrndzj]es$/i.test(p)) return p.slice(0, -2);
+  return p.replace(/s$/i, '') || p;
 }
 
 export interface External {

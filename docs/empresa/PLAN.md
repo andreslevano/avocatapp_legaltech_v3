@@ -354,3 +354,16 @@ Done:
 Deferred to the Stripe step (agreed): Empresa self-service checkout (`EMPRESA_SELF_SERVICE`), extra-seat purchase (`STRIPE_PRICE_SEAT_*`), org subscriptions/packs in the webhook. Until then orgs are provisioned by hand (`billing.source = 'manual'`) and extra seats are set by an Avocat admin (`extraSeats`).
 
 Known limits: Microsoft import and DocuSign/Gmail/Outlook connections stay personal (integrations are per person); moving an existing document into an assigned case doesn't copy the case's assignees (re-save assignment); legacy per-document flows (tutela, estudiantes) stay personal.
+
+## Phase 4 — status (branch `feat/empresa-p4-portal`, 30 Nov 2026)
+
+Externals (clients, partners, providers) review, comment and sign what an Empresa shares; they never take a seat, never spend credits and never generate.
+
+- Data: `org_externals/{id}` (top-level with `orgId` instead of `orgs/{id}/externals`, so the portal finds a person by email without a collection-group index): email, name, relationship (client/partner/provider, shown with the org's own labels), role (viewer/signer), status, uid (linked on first portal visit), clientId. `documents` / `negotiations`.`sharedWithEmails` (server-only; protected in rules), `document_comments/{id}` (server-only).
+- Limits: `externalsLimit` from the tier (25 / 250 / unlimited); removed externals don't count; removing one strips it from every share list.
+- Access: by VERIFIED email only, through `/api/shared/*` — the email must be an active external of the record's org AND in the record's share list (`sharedVisible`). No rules path for externals.
+- Portal `/compartido` ("Compartido conmigo"): documents (view/download, comment thread), Pendientes de firma (fresh `/firma/{token}` link minted for the verified signer; Yousign), negotiations (fresh review link added to `tokenHashes`). Free guest sign-up `/signup?compartido=1`; return after login.
+- Members: `/empresa/externos` (owner/admin give/remove access, role, relationship, from a client; editors see the list), «Compartir» on document previews and Empresa negotiations, external comments visible to members with replies; notifications `shared` (external with an account) and `doc_comment` (to the document's creator, tagged with the org). Profile menu: «Externos» (org space), «Compartido conmigo» (anyone who is an external).
+- Tests: `tests/unit/externals.node.spec.ts`, `tests/e2e/portal.e2e.spec.ts`, rules additions in `tests/rules/orgs.rules.spec.ts` (not run — JDK 21).
+
+Limits: DocuSign signatures open from the DocuSign email (no portal link); externals can't upload (D10); sub-clients managed by partners are out of scope (phase 5).

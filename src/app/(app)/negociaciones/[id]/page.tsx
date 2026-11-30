@@ -10,6 +10,7 @@ import { Alert } from '@/components/ui/Alert';
 import OwnerNegotiation from '@/components/negotiations/OwnerNegotiation';
 import { watchNegotiation } from '@/lib/negotiations/client';
 import type { Negotiation } from '@/lib/negotiations/types';
+import ExternalSharePanel from '@/components/orgs/ExternalSharePanel';
 
 function View({ id }: { id: string }) {
   const params = useSearchParams();
@@ -22,6 +23,8 @@ function View({ id }: { id: string }) {
       {params?.get('enviado') === '1' && n.round === 1 && n.status === 'en_revision' && (
         <Alert tone="success" className="mb-4">Borrador enviado a {n.counterparty.name} ({n.counterparty.email}).</Alert>
       )}
+      {/* Empresa: let partners / clients follow this negotiation in their portal */}
+      {n.orgId && <div className="mb-4 max-w-xl"><ExternalSharePanel kind="negotiation" id={n.id} /></div>}
       <OwnerNegotiation n={n} focus={params?.get('clausula')} />
     </>
   );

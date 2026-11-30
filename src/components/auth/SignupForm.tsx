@@ -59,6 +59,8 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
   const [reactivationUser, setReactivationUser] = useState<{ uid: string; email: string } | null>(null);
   // "Me uno a mi empresa": no personal plan, no checkout — the company pays its space (phase 3).
   const [joinMode, setJoinMode] = useState(false);
+  // Portal guest (client, partner, provider): free account to see what an Empresa shares (phase 4).
+  const [guestMode, setGuestMode] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -73,7 +75,8 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
     if (mapped && mapped !== 'empresa-medida') setForm(prev => ({ ...prev, plan: mapped }));
     if (mapped === 'empresa-medida') window.location.replace('/contacto?motivo=empresa&plan=empresa-medida');
     if (params.get('periodo') === 'anual') setInterval('annual');
-    if (params.get('empresa') === 'unirme' || peekPendingInvite()) setJoinMode(true);
+    if (params.get('compartido') === '1') { setJoinMode(true); setGuestMode(true); }
+    else if (params.get('empresa') === 'unirme' || peekPendingInvite()) setJoinMode(true);
     const cookie = document.cookie.split('; ').find(c => c.startsWith(`${COUNTRY_COOKIE}=`))?.split('=')[1];
     if (params.get('pais') || cookie) setPricingCountry(resolveCountryFrom({ param: params.get('pais'), cookie }));
   }, []);
@@ -186,6 +189,7 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
         fetch('/api/creditos/bienvenida', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
 
         // Joining a company: straight to the invite (or the domain request), no checkout.
+        if (guestMode) { router.push('/compartido'); return; }
         if (joinMode) {
           const invite = peekPendingInvite();
           router.push(invite ? `/empresa/invitacion/${invite}` : '/empresa/unirme');
@@ -283,9 +287,11 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
         {/* Plan selection — or joining a company (no personal plan, no payment) */}
         {joinMode ? (
           <div className="rounded-lg border border-accent-border bg-accent-subtle px-4 py-3 space-y-1">
-            <p className="text-small font-medium text-text-heading">Te unes a tu empresa</p>
-            <p className="text-small text-text-muted">No eliges plan ni pagas: el uso en el espacio de la empresa lo paga la empresa. Crea tu cuenta con tu email de trabajo.</p>
-            <button type="button" onClick={() => setJoinMode(false)} className="text-small text-accent-text underline">Prefiero elegir un plan personal</button>
+            <p className="text-small font-medium text-text-heading">{guestMode ? 'Cuenta gratuita para ver lo que te comparten' : 'Te unes a tu empresa'}</p>
+            <p className="text-small text-text-muted">{guestMode
+              ? 'No eliges plan ni pagas. Usa el email al que te dieron acceso.'
+              : 'No eliges plan ni pagas: el uso en el espacio de la empresa lo paga la empresa. Crea tu cuenta con tu email de trabajo.'}</p>
+            <button type="button" onClick={() => { setJoinMode(false); setGuestMode(false); }} className="text-small text-accent-text underline">Prefiero elegir un plan personal</button>
           </div>
         ) : (
           <>

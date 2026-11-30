@@ -5,7 +5,8 @@
 // proposal, so the panel looks exactly as before for them.
 
 import { useEffect, useState } from 'react';
-import { Building2, Check, User as UserIcon } from 'lucide-react';
+import Link from 'next/link';
+import { Building2, Check, Inbox, User as UserIcon } from 'lucide-react';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { useSpace } from '@/contexts/SpaceContext';
 import { PERSONAL, ROLE_LABEL, type OrgRole, type Space } from '@/lib/orgs/core';
@@ -18,6 +19,7 @@ export default function SpaceSwitcher({ onSwitched }: { onSwitched?: () => void 
   const { space, switchTo, switching } = useSpace();
   const [orgs, setOrgs] = useState<MyOrg[] | null>(null);
   const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [sharedWithMe, setSharedWithMe] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
 
@@ -27,14 +29,14 @@ export default function SpaceSwitcher({ onSwitched }: { onSwitched?: () => void 
       try {
         const res = await fetch('/api/orgs/me', { headers: { Authorization: `Bearer ${await user.getIdToken()}` } });
         if (!res.ok) return;
-        const d = await res.json() as { orgs: MyOrg[]; proposals: Proposal[] };
-        if (alive) { setOrgs(d.orgs); setProposals(d.proposals ?? []); }
+        const d = await res.json() as { orgs: MyOrg[]; proposals: Proposal[]; sharedWithMe?: number };
+        if (alive) { setOrgs(d.orgs); setProposals(d.proposals ?? []); setSharedWithMe(d.sharedWithMe ?? 0); }
       } catch { /* the switcher just doesn't show */ }
     })();
     return () => { alive = false; };
   }, [user]);
 
-  if (!orgs || (orgs.length === 0 && proposals.length === 0)) return null;
+  if (!orgs || (orgs.length === 0 && proposals.length === 0 && sharedWithMe === 0)) return null;
 
   const go = async (s: Space) => {
     setError(null);
@@ -80,6 +82,13 @@ export default function SpaceSwitcher({ onSwitched }: { onSwitched?: () => void 
             ))}
           </div>
         </>
+      )}
+      {sharedWithMe > 0 && (
+        <Link href="/compartido" onClick={onSwitched} className={`${row} text-text hover:bg-surface-muted mt-0.5`}>
+          <Inbox size={16} aria-hidden className="flex-shrink-0" />
+          <span className="flex-1 min-w-0 truncate">Compartido conmigo</span>
+          <span className="text-caption text-text-muted">{sharedWithMe}</span>
+        </Link>
       )}
       {proposals.map(p => (
         <div key={p.orgId} className="mx-1 mt-2 px-3 py-2.5 rounded-xl border border-accent-border bg-accent-subtle">

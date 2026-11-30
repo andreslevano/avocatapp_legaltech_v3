@@ -10,7 +10,7 @@ import { auth, db } from '@/lib/firebase';
 import type { UserPlan } from '@/lib/auth';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { canUseContracts } from '@/lib/contracts/config';
-import { Building2, Coins, GraduationCap, Users, X } from 'lucide-react';
+import { Building2, Coins, GraduationCap, Share2, Users, X } from 'lucide-react';
 import ThemeSwitch from '@/components/settings/ThemeSwitch';
 import CreditBalance from '@/components/credits/CreditBalance';
 import SpaceSwitcher from '@/components/orgs/SpaceSwitcher';
@@ -69,7 +69,7 @@ interface UserProfilePanelProps {
 
 export default function UserProfilePanel({ open, onClose, anchorRect }: UserProfilePanelProps) {
   const { user, userDoc } = useAppAuth();
-  const { org, member, canManage } = useSpace();
+  const { org, member, canManage, canWrite } = useSpace();
   const router = useRouter();
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -272,6 +272,17 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
           >
             <Users size={16} aria-hidden className="flex-shrink-0" />
             Usuarios y accesos
+          </Link>
+        )}
+
+        {org && canWrite && (
+          <Link
+            href="/empresa/externos"
+            onClick={onClose}
+            className="flex items-center gap-3 px-3 py-2 rounded-lg text-caption font-sans text-text hover:text-text-heading hover:bg-surface-muted transition-colors"
+          >
+            <Share2 size={16} aria-hidden className="flex-shrink-0" />
+            Externos: clientes, partners y proveedores
           </Link>
         )}
 

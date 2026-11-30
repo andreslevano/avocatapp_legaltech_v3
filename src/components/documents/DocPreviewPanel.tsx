@@ -19,6 +19,7 @@ import type { Contract } from '@/lib/contracts/types';
 import { FileTypeIcon } from '@/components/ui/FileTypeIcon';
 import { Cloud, Maximize2 } from 'lucide-react';
 import DocRender from './DocRender';
+import ExternalSharePanel from '@/components/orgs/ExternalSharePanel';
 
 interface Props {
   doc: DocumentRecord;
@@ -155,6 +156,8 @@ export default function DocPreviewPanel({ doc: d, cases, clients, folderLabel, o
             <Maximize2 size={16} aria-hidden />
           </Button>
         </div>
+        {/* Empresa: share with externals (clients, partners, providers) + their comments */}
+        <ExternalSharePanel kind="document" id={d.id} />
         {/* Other actions */}
         <div className="flex gap-2">
           <Button variant="secondary" size="sm" fullWidth onClick={() => onAction('link-case', d)}>Vincular caso</Button>

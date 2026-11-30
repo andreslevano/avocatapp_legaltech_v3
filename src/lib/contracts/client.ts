@@ -63,7 +63,7 @@ export interface AppNotification {
   userId: string;
   /** Empresa notifications (phase 3); absent = personal. */
   orgId?: string;
-  type: 'contract_expiry' | 'legal_change' | 'data_request' | 'nda_negotiation';
+  type: 'contract_expiry' | 'legal_change' | 'data_request' | 'nda_negotiation' | 'shared' | 'doc_comment';
   // contract_expiry (F3)
   contractId: string;
   documentId: string;
