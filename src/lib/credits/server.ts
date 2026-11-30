@@ -15,6 +15,7 @@ import { db } from '@/lib/firebase-admin';
 import { actionCost, type CreditActionId } from '@/lib/pricing';
 import { accessForUserDoc } from '@/lib/billing/access';
 import { isPilotUser } from '@/lib/pilot-users';
+import { memberLimitCheck, orgAccessFor } from '@/lib/orgs/core';
 import {
   applyParts, contextFor, idempotencyOutcome, packExpiry, parseMode, planConsume, planRefund, planSignatureUse, rollPeriod,
   signaturePackExpiry, subjectIdOf, viewOf, withRoll,
@@ -30,6 +31,15 @@ export class InsufficientCreditsError extends Error {
   readonly status = 402;
   constructor(readonly balance: number, readonly cost: number) {
     super('No te quedan créditos suficientes para esta acción.');
+  }
+}
+
+/** Empresa pool: the admin's monthly limit for this member is used up (enforce mode only). */
+export class MemberLimitError extends Error {
+  readonly code = 'member_limit';
+  readonly status = 402;
+  constructor(readonly limit: number, readonly remaining: number, readonly cost: number) {
+    super('Has llegado al límite mensual de créditos que te ha asignado tu empresa. Pide a un administrador que lo amplíe.');
   }
 }
 
@@ -102,6 +112,10 @@ interface Loaded {
   sigUsed: number;
   sigPeriodStart: number | null;
   sigPacks: SignaturePack[];
+  /** Empresa pool: this member's monthly limit and usage in the stored period. */
+  memberLimit: number | null;
+  memberUsed: number;
+  memberPeriodStart: number | null;
 }
 
 /** Reads everything a charge needs (inside the transaction: all reads before any write). */
@@ -114,8 +128,50 @@ type Getter = {
 const txGetter = (tx: Transaction) => ((r: DocumentReference | FirebaseFirestore.Query) => tx.get(r as DocumentReference)) as Getter;
 const plainGetter = ((r: DocumentReference | FirebaseFirestore.Query) => (r as DocumentReference).get()) as Getter;
 
+async function loadOrg(get: Getter, subject: Extract<Subject, { kind: 'org' }>): Promise<Loaded> {
+  const sid = subjectIdOf(subject);
+  const accountRef = accounts().doc(sid);
+  const orgRef = db().collection('orgs').doc(subject.orgId);
+  const [orgSnap, memberSnap, accSnap, bucketSnap, packSnap] = await Promise.all([
+    get(orgRef), get(orgRef.collection('members').doc(subject.memberUid)),
+    get(accountRef),
+    get(accountRef.collection('buckets').where('remaining', '>', 0)),
+    get(accountRef.collection('signature_packs').where('remaining', '>', 0)),
+  ]);
+  const org = orgSnap.data() ?? {};
+  const base = contextFor({
+    plan: 'Abogados', planTier: org.planTier as string | undefined,
+    billing: (org.billing ?? null) as CreditContextBilling,
+    accessAllowed: orgSnap.exists && orgAccessFor({ billing: org.billing ?? null, createdAt: org.createdAt ?? null }).allowed,
+  });
+  // a Medida: credits and sends by contract (orgs/{id}.monthlyCredits / signatureAllowance).
+  const monthly = typeof org.monthlyCredits === 'number' ? org.monthlyCredits : base.allowance.monthly;
+  const ctx: CreditContext = {
+    ...base,
+    allowance: { ...base.allowance, monthly },
+    // New monthly grants only while the org's subscription (or manual contract) is active.
+    grantPlan: !!monthly && ['active', 'trialing'].includes(String((org.billing as { status?: string } | undefined)?.status ?? '')),
+    sendsAllowance: typeof org.signatureAllowance === 'number' ? org.signatureAllowance : base.sendsAllowance,
+  };
+  const a = accSnap.data();
+  const mu = (a?.memberUsage ?? {})[subject.memberUid] as { periodStart?: unknown; used?: unknown } | undefined;
+  const limit = memberSnap.get('monthlyCreditLimit');
+  return {
+    sid, accountRef, user: { plan: 'Abogados', planTier: org.planTier ?? null }, existed: accSnap.exists, ctx,
+    account: accountFrom(sid, a, ctx),
+    buckets: bucketSnap.docs.map(d => bucketFrom(d.id, d.data())),
+    exempt: false,
+    sigUsed: Number(a?.signatures?.used) || 0,
+    sigPeriodStart: toMs(a?.signatures?.periodStart),
+    sigPacks: packSnap.docs.map(d => ({ id: d.id, amount: Number(d.get('amount')) || 0, remaining: Number(d.get('remaining')) || 0, grantedAt: toMs(d.get('grantedAt')) ?? 0, expiresAt: toMs(d.get('expiresAt')) })),
+    memberLimit: typeof limit === 'number' ? limit : null,
+    memberUsed: Number(mu?.used) || 0,
+    memberPeriodStart: toMs(mu?.periodStart),
+  };
+}
+
 async function load(get: Getter, subject: Subject, actor: Actor): Promise<Loaded> {
-  if (subject.kind !== 'user') throw new Error('Organisation credit accounts arrive in phase 3.');
+  if (subject.kind === 'org') return loadOrg(get, subject);
   const sid = subjectIdOf(subject);
   const accountRef = accounts().doc(sid);
   const [userSnap, accSnap, bucketSnap, packSnap] = await Promise.all([
@@ -140,6 +196,7 @@ async function load(get: Getter, subject: Subject, actor: Actor): Promise<Loaded
     sigUsed: Number(a?.signatures?.used) || 0,
     sigPeriodStart: toMs(a?.signatures?.periodStart),
     sigPacks: packSnap.docs.map(d => ({ id: d.id, amount: Number(d.get('amount')) || 0, remaining: Number(d.get('remaining')) || 0, grantedAt: toMs(d.get('grantedAt')) ?? 0, expiresAt: toMs(d.get('expiresAt')) })),
+    memberLimit: null, memberUsed: 0, memberPeriodStart: null,
   };
 }
 
@@ -191,6 +248,10 @@ export async function consume(subject: Subject, actor: Actor, action: CreditActi
     const now = Date.now();
     const roll = rollPeriod(l.account, l.buckets, now, { grantPlan: l.ctx.grantPlan, anchor: l.ctx.anchor });
     const buckets = withRoll(l.buckets, roll);
+    // Empresa pool: the member's monthly limit (set by an admin) comes before the pool itself.
+    const memberUsed = subject.kind === 'org' && l.memberPeriodStart !== null && l.memberPeriodStart === roll.account.periodStart ? l.memberUsed : 0;
+    const lim = subject.kind === 'org' ? memberLimitCheck(l.memberLimit, memberUsed, cost) : { ok: true, remaining: null };
+    if (!lim.ok && mode === 'enforce' && !opts.allowPartial) throw new MemberLimitError(l.memberLimit ?? 0, lim.remaining ?? 0, cost);
     const d = planConsume({ account: roll.account, buckets, cost, now, mode, exempt: l.exempt, allowPartial: opts.allowPartial });
     if (!d.ok) throw new InsufficientCreditsError(d.balance, d.cost);
 
@@ -199,10 +260,13 @@ export async function consume(subject: Subject, actor: Actor, action: CreditActi
     writeBuckets(tx, l.accountRef, roll.created, applyParts(buckets, d.breakdown), roll.closed);
     const account: Account = { ...roll.account, usedThisPeriod: d.usedAfter, overageThisPeriod: roll.account.overageThisPeriod + d.overage };
     writeAccount(tx, l, account, d.balanceAfter, subject);
+    if (subject.kind === 'org') {
+      tx.set(l.accountRef, { memberUsage: { [subject.memberUid]: { periodStart: account.periodStart, used: memberUsed + spent + d.overage } } }, { merge: true });
+    }
     tx.set(ledgerRef, {
       subjectId: sid, subject, actorUid: actor.uid, space: subject.kind === 'user' ? 'personal' : subject.orgId,
       action, cost, delta: -(spent + d.overage), breakdown: d.breakdown, overage: d.overage, uncovered: d.uncovered,
-      wouldBlock: d.wouldBlock, enforced, mode, status: enforced ? 'charged' : 'shadow',
+      wouldBlock: d.wouldBlock || !lim.ok, memberLimitHit: !lim.ok, enforced, mode, status: enforced ? 'charged' : 'shadow',
       plan: (l.user.plan as string | undefined) ?? null, planId: account.planId,
       idempotencyKey, meta, createdAt: FieldValue.serverTimestamp(),
       ...(outcome === 'recharge' ? { rechargedAt: FieldValue.serverTimestamp() } : {}),
@@ -231,9 +295,11 @@ export async function refund(ledgerId: string, reason: string): Promise<boolean>
     const back = plan.restored + overage;
     const createdAt = toMs(snap.get('createdAt'));
     const samePeriod = createdAt !== null && createdAt >= (toMs(accSnap.get('periodStart')) ?? Infinity);
+    const subj = snap.get('subject') as Subject | undefined;
     tx.set(accountRef, {
       balance: FieldValue.increment(plan.restored),
       ...(samePeriod ? { usedThisPeriod: FieldValue.increment(-back), overageThisPeriod: FieldValue.increment(-overage) } : {}),
+      ...(samePeriod && subj?.kind === 'org' ? { memberUsage: { [String(snap.get('actorUid'))]: { used: FieldValue.increment(-back) } } } : {}),
       updatedAt: FieldValue.serverTimestamp(),
     }, { merge: true });
     tx.update(ref, { status: 'refunded', refundedAt: FieldValue.serverTimestamp(), refundReason: reason.slice(0, 200) });
@@ -269,8 +335,8 @@ export async function grant(subject: Subject, b: Omit<Bucket, 'remaining'> & { r
 }
 
 /** What the profile panel shows (the next period is previewed, not written). */
-export async function viewFor(uid: string, email?: string | null): Promise<CreditsView & { signatures: { allowance: number | null; used: number; packs: number } }> {
-  const l = await load(plainGetter, { kind: 'user', uid }, { uid, email });
+export async function viewFor(uid: string, email?: string | null, subject: Subject = { kind: 'user', uid }): Promise<CreditsView & { signatures: { allowance: number | null; used: number; packs: number }; member?: { limit: number | null; used: number } }> {
+  const l = await load(plainGetter, subject, { uid, email });
   const now = Date.now();
   const view = viewOf(l.account, l.buckets, now, { grantPlan: l.ctx.grantPlan, anchor: l.ctx.anchor });
   const nextStart = rollPeriod(l.account, l.buckets, now, { grantPlan: false, anchor: l.ctx.anchor }).account.periodStart;
@@ -281,6 +347,7 @@ export async function viewFor(uid: string, email?: string | null): Promise<Credi
       used: l.sigPeriodStart !== null && l.sigPeriodStart === nextStart ? l.sigUsed : 0,
       packs: l.sigPacks.filter(p => p.expiresAt === null || p.expiresAt > now).reduce((n, p) => n + p.remaining, 0),
     },
+    ...(subject.kind === 'org' ? { member: { limit: l.memberLimit, used: l.memberPeriodStart !== null && l.memberPeriodStart === nextStart ? l.memberUsed : 0 } } : {}),
   };
 }
 
@@ -335,11 +402,24 @@ export interface SyncResult { uid: string; rolled: boolean; planGranted: number;
  * Called by the webhook right after a billing event and by the daily job (functions/src/credits-sync.ts).
  */
 export async function syncAccount(uid: string): Promise<SyncResult> {
-  const subject: Subject = { kind: 'user', uid };
+  return syncSubject({ kind: 'user', uid });
+}
+
+/** Empresa pool: monthly plan grant from the org's billing (Stripe or manual contract), rollover, expiry. */
+export async function syncOrg(orgId: string): Promise<SyncResult> {
+  const owner = String((await db().collection('orgs').doc(orgId).get()).get('ownerUid') ?? '');
+  return syncSubject({ kind: 'org', orgId, memberUid: owner || 'system' });
+}
+
+async function syncSubject(subject: Subject): Promise<SyncResult> {
+  const uid = subject.kind === 'user' ? subject.uid : `org:${subject.orgId}`;
+  const inboxQ = subject.kind === 'user'
+    ? inbox().where('uid', '==', subject.uid).where('processedAt', '==', null)
+    : inbox().where('orgId', '==', subject.orgId).where('processedAt', '==', null);
   return db().runTransaction(async tx => {
     const [l, pending] = await Promise.all([
-      load(txGetter(tx), subject, { uid }),
-      tx.get(inbox().where('uid', '==', uid).where('processedAt', '==', null)),
+      load(txGetter(tx), subject, { uid: subject.kind === 'user' ? subject.uid : subject.memberUid }),
+      tx.get(inboxQ),
     ]);
     const now = Date.now();
     const roll = rollPeriod(l.account, l.buckets, now, { grantPlan: l.ctx.grantPlan, anchor: l.ctx.anchor });
@@ -365,13 +445,19 @@ export async function syncAccount(uid: string): Promise<SyncResult> {
     for (const d of pending.docs) tx.update(d.ref, { processedAt: FieldValue.serverTimestamp() });
     for (const b of created) {
       tx.set(ledger().doc(ledgerIdFor(l.sid, `grant:${b.id}`)), {
-        subjectId: l.sid, subject, actorUid: uid, space: 'personal', action: `grant_${b.source}`, delta: b.amount,
+        subjectId: l.sid, subject, actorUid: subject.kind === 'user' ? subject.uid : 'system', space: subject.kind === 'user' ? 'personal' : subject.orgId, action: `grant_${b.source}`, delta: b.amount,
         breakdown: [{ bucketId: b.id, source: b.source, amount: b.amount }], enforced: false, mode: creditsMode(), status: 'grant',
         planId: roll.account.planId, createdAt: FieldValue.serverTimestamp(),
       });
     }
     return { uid, rolled: roll.rolled, planGranted: roll.created.filter(b => b.source === 'plan').reduce((n, b) => n + b.amount, 0), packs, signaturePacks };
   });
+}
+
+/** Organisations the daily job looks at: an active / paying subscription or manual contract. */
+export async function syncOrgCandidates(): Promise<string[]> {
+  const s = await db().collection('orgs').where('billing.status', 'in', ['active', 'trialing', 'past_due', 'unpaid']).select().get();
+  return s.docs.map(d => d.id);
 }
 
 /** Accounts the daily job looks at: paid subscriptions and anyone with an unprocessed purchase. */

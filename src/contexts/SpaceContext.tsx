@@ -13,6 +13,7 @@ import {
   type Member, type OrgLabels, type OrgScope, type OrgTier, type Space,
 } from '@/lib/orgs/core';
 import { setSpaceRuntime } from '@/lib/space/client';
+import { creditsChanged } from '@/lib/credits/client';
 
 export interface SpaceOrg {
   id: string;
@@ -91,6 +92,7 @@ export function SpaceProvider({ user, org, member, children }: { user: User; org
       });
       if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error ?? 'No se pudo cambiar de espacio.');
       // The shell re-renders from the users/{uid} snapshot; pages reload their data for the new space.
+      creditsChanged(); // the balance shown is the new space's (personal or the org pool)
     } finally {
       setSwitching(false);
     }

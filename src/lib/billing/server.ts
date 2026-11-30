@@ -6,10 +6,16 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { authAdmin, db } from '@/lib/firebase-admin';
 import { isPilotUser } from '@/lib/pilot-users';
 import { accessForUserDoc, ACCESS_MESSAGE, type Access } from './access';
+import { orgAccessFor } from '@/lib/orgs/core';
+import { resolveSpace } from '@/lib/orgs/server';
 
+/** Access in the caller's active space: their own billing, or (Empresa space) the organisation's. */
 export async function accessOf(uid: string, email?: string | null): Promise<Access> {
   const snap = await db().collection('users').doc(uid).get();
-  return accessForUserDoc(snap.exists ? snap.data() : null, { pilot: isPilotUser(email) });
+  const data = snap.exists ? snap.data() ?? null : null;
+  const space = data?.activeSpace?.kind === 'org' ? await resolveSpace(uid, data) : null;
+  if (space?.org) return orgAccessFor(space.org);
+  return accessForUserDoc(data, { pilot: isPilotUser(email) });
 }
 
 /** null when the caller may use paid features; otherwise a 402 response (`code: 'payment_required'`). */

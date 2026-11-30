@@ -45,7 +45,7 @@ const toMs = (v: unknown): number | null => {
   return typeof o.toMillis === 'function' ? o.toMillis() : null;
 };
 
-export function orgFrom(id: string, d: FirebaseFirestore.DocumentData): Org & { billing?: Record<string, unknown> | null } {
+export function orgFrom(id: string, d: FirebaseFirestore.DocumentData): Org & { billing?: Record<string, unknown> | null; createdAt?: unknown } {
   return {
     id, name: String(d.name ?? ''), legalName: d.legalName ?? null, taxId: d.taxId ?? null, country: String(d.country ?? 'ES'),
     planTier: d.planTier, seatsIncluded: Number(d.seatsIncluded) || 0, extraSeats: Number(d.extraSeats) || 0,
@@ -53,7 +53,7 @@ export function orgFrom(id: string, d: FirebaseFirestore.DocumentData): Org & { 
     signatureAllowance: typeof d.signatureAllowance === 'number' ? d.signatureAllowance : null,
     monthlyCredits: typeof d.monthlyCredits === 'number' ? d.monthlyCredits : null,
     domains: Array.isArray(d.domains) ? d.domains : [], ownerUid: String(d.ownerUid ?? ''), labels: d.labels ?? {},
-    templates: d.templates ?? {}, billing: d.billing ?? null,
+    templates: d.templates ?? {}, billing: d.billing ?? null, createdAt: d.createdAt ?? null,
   };
 }
 export function memberFrom(uid: string, d: FirebaseFirestore.DocumentData): Member & { joinedAt: number | null } {

@@ -8,9 +8,11 @@
 import { NextResponse } from 'next/server';
 import type { CreditActionId } from '@/lib/pricing';
 import {
-  consume, creditsMode, idempotencyKeyFrom, InsufficientCreditsError, legacyCharge, legacyRefund, refund,
+  consume, creditsMode, idempotencyKeyFrom, InsufficientCreditsError, legacyCharge, legacyRefund, MemberLimitError, refund,
   type ChargeMeta, type ChargeResult,
 } from './server';
+import { resolveSpace } from '@/lib/orgs/server';
+import type { Subject } from './core';
 
 export const INSUFFICIENT_MESSAGE = 'No te quedan créditos suficientes. Compra un pack o cambia de plan para seguir.';
 
@@ -52,7 +54,16 @@ export async function chargeForRequest(
   const mode = creditsMode();
   let legacyLog: string | null = null;
 
-  if (opts.legacy && mode !== 'enforce') {
+  // Empresa space (phase 3): the organisation's shared pool pays; the legacy Particular charge is personal only.
+  let subject: Subject = { kind: 'user', uid: caller.uid };
+  if (mode !== 'off') {
+    try {
+      const sp = await resolveSpace(caller.uid);
+      if (sp.org) subject = { kind: 'org', orgId: sp.org.id, memberUid: caller.uid };
+    } catch (e) { console.error('[credits] space lookup failed (personal)', (e as Error).message); }
+  }
+
+  if (opts.legacy && mode !== 'enforce' && subject.kind === 'user') {
     try {
       const l = await legacyCharge(caller.uid, opts.legacyKey ?? key, String(meta.tool ?? meta.route));
       if (!l.ok) return insufficientResponse(0, 1, opts.headers);
@@ -64,11 +75,14 @@ export async function chargeForRequest(
 
   let result: ChargeResult | null = null;
   try {
-    result = await consume({ kind: 'user', uid: caller.uid }, caller, action, key, meta, { allowPartial: opts.allowPartial });
+    result = await consume(subject, caller, action, key, meta, { allowPartial: opts.allowPartial });
   } catch (e) {
     if (e instanceof InsufficientCreditsError) {
       if (legacyLog) await legacyRefund(caller.uid, legacyLog).catch(() => undefined);
       return insufficientResponse(e.balance, e.cost, opts.headers);
+    }
+    if (e instanceof MemberLimitError) {
+      return NextResponse.json({ error: e.message, code: 'insufficient_credits', reason: 'member_limit', balance: e.remaining, cost: e.cost }, { status: 402, headers: opts.headers });
     }
     console.error('[credits] charge failed (allowed)', action, (e as Error).message);
   }
