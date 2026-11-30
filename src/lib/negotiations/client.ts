@@ -4,8 +4,9 @@
 // goes through /api/negotiations/*.
 
 import type { User } from 'firebase/auth';
-import { collection, doc, onSnapshot, orderBy, query, where } from 'firebase/firestore';
+import { collection, doc, onSnapshot, orderBy, query } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { watchOwnedDocs } from '@/lib/space/client';
 import type { ClauseLevel } from './levels';
 import type { Counterparty, Negotiation, NegotiationEvent, NegotiationStatus, NegotiationVersion } from './types';
 
@@ -52,11 +53,12 @@ export function watchNegotiation(id: string, cb: (n: Negotiation | null) => void
     () => cb(null));
 }
 
+/** `uid` = the space's owner key (uid, or 'org:{orgId}'). */
 export function watchNegotiations(uid: string, cb: (ns: Negotiation[]) => void): () => void {
   if (!db) return () => {};
-  return onSnapshot(query(collection(db, 'negotiations'), where('ownerId', '==', uid)),
-    s => cb(s.docs.map(d => ({ id: d.id, ...d.data() } as Negotiation)).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))),
-    () => cb([]));
+  return watchOwnedDocs('negotiations', uid, [],
+    ds => cb(ds.map(d => ({ id: d.id, ...d.data() } as Negotiation)).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))),
+    () => cb([]), 'ownerId');
 }
 
 export function watchNegotiationEvents(id: string, cb: (es: (NegotiationEvent & { id: string; counts?: Record<string, number> })[]) => void): () => void {

@@ -2,8 +2,9 @@
 
 import type { User } from 'firebase/auth';
 import { handleOutOfCredits } from '@/lib/credits/client';
-import { collection, doc, limit, onSnapshot, orderBy, query, where, type Firestore } from 'firebase/firestore';
+import { doc, limit, onSnapshot, orderBy, type Firestore } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { watchOwnedDocs } from '@/lib/space/client';
 import type { CreateSignatureInput, FocusedViewInfo, SignatureRecipient, SignatureRequest, SignatureStatus, SigningTarget } from './types';
 
 export class SignatureClientError extends Error {
@@ -95,12 +96,12 @@ export function watchSignatureRequest(requestId: string, cb: (r: SignatureReques
 /** Live documentId → status for the user's latest requests (drives the /documents chips). */
 export interface LiveSignature { status: SignatureStatus; requestId: string; signedDocumentId?: string }
 
+/** `uid` = the space's owner key (uid, or 'org:{orgId}'). */
 export function watchSignatureStatuses(uid: string, cb: (m: Map<string, LiveSignature>) => void) {
-  const q = query(collection(db as Firestore, 'signature_requests'), where('userId', '==', uid), orderBy('updatedAt', 'desc'), limit(200));
-  return onSnapshot(q, snap => {
+  return watchOwnedDocs('signature_requests', uid, [orderBy('updatedAt', 'desc'), limit(200)], docs => {
     const m = new Map<string, LiveSignature>();
     // Newest first: the first request seen for a document is its current one.
-    snap.docs.forEach(d => {
+    [...docs].sort((a, b) => String(b.get('updatedAt') ?? '').localeCompare(String(a.get('updatedAt') ?? ''))).forEach(d => {
       const docId = d.get('documentId') as string;
       if (docId && !m.has(docId)) {
         m.set(docId, { status: d.get('status') as SignatureStatus, requestId: d.id, signedDocumentId: d.get('signedDocumentId') as string | undefined });
@@ -112,8 +113,7 @@ export function watchSignatureStatuses(uid: string, cb: (m: Map<string, LiveSign
 
 /** Raw request changes for the in-app notifier (counterparty viewed / signed / declined). */
 export function watchSignatureRequests(uid: string, cb: (rs: SignatureRequest[]) => void) {
-  const q = query(collection(db as Firestore, 'signature_requests'), where('userId', '==', uid), orderBy('updatedAt', 'desc'), limit(50));
-  return onSnapshot(q, snap => cb(snap.docs.map(d => ({ id: d.id, ...(d.data() as Omit<SignatureRequest, 'id'>) }))), () => {});
+  return watchOwnedDocs('signature_requests', uid, [orderBy('updatedAt', 'desc'), limit(50)], docs => cb(docs.map(d => ({ id: d.id, ...(d.data() as Omit<SignatureRequest, 'id'>) }))));
 }
 
 // The OAuth round-trip to DocuSign is a full-page redirect, so the sheet's context is parked in

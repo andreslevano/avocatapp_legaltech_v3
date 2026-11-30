@@ -8,6 +8,7 @@ import { useRef, useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, Upload } from 'lucide-react';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { uploadDocument, type DocumentRecord } from '@/lib/storage-client';
 
 const ACCEPT = '.pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png';
@@ -28,6 +29,7 @@ interface Props {
 
 export default function UploadSignedCopy({ doc, onDone, compact = false }: Props) {
   const { user } = useAppAuth();
+  const { ownerKey } = useSpace();
   const input = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -40,7 +42,7 @@ export default function UploadSignedCopy({ doc, onDone, compact = false }: Props
     if (file.size > MAX_BYTES) return setError('El archivo pesa más de 20 MB.');
     setBusy(true);
     try {
-      const uploaded = await uploadDocument(user.uid, file, doc.caseId ?? null, doc.folderId ?? null);
+      const uploaded = await uploadDocument(ownerKey, file, doc.caseId ?? null, doc.folderId ?? null);
       const token = await user.getIdToken();
       const res = await fetch('/api/signatures/manual/returned', {
         method: 'POST',

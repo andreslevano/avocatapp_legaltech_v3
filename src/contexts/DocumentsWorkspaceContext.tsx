@@ -9,6 +9,7 @@ import {
 } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { getUserDocuments, type DocumentRecord } from '@/lib/storage-client';
 import { getCases, getClients, type CaseDoc, type ClientDoc } from '@/lib/firestore';
 import {
@@ -61,6 +62,7 @@ const Ctx = createContext<DocumentsWorkspace | null>(null);
 
 export function DocumentsWorkspaceProvider({ children }: { children: ReactNode }) {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const pathname = usePathname();
   const router = useRouter();
   const active = pathname === '/documents' || !!pathname?.startsWith('/documents/');
@@ -84,10 +86,10 @@ export function DocumentsWorkspaceProvider({ children }: { children: ReactNode }
     if (!userDoc.uid) return;
     try {
       const [d, f, c, cl] = await Promise.all([
-        getUserDocuments(userDoc.uid),
-        enabled ? getUserFolders(userDoc.uid) : Promise.resolve([]),
-        getCases(userDoc.uid),
-        getClients(userDoc.uid),
+        getUserDocuments(ownerKey),
+        enabled ? getUserFolders(ownerKey) : Promise.resolve([]),
+        getCases(ownerKey),
+        getClients(ownerKey),
       ]);
       setDocs(d); setFolders(f); setCases(c); setClients(cl);
     } catch (err) {
@@ -128,7 +130,7 @@ export function DocumentsWorkspaceProvider({ children }: { children: ReactNode }
     const parent = parentId ? foldersById.get(parentId) ?? null : null;
     if (parent && parent.depth >= 8) return 'Se ha alcanzado la profundidad máxima (8 niveles).';
     try {
-      const created = await createFolderDoc(userDoc.uid, name, parent);
+      const created = await createFolderDoc(ownerKey, name, parent);
       setFolders(prev => [...prev, created]);
       return null;
     } catch {
@@ -175,12 +177,12 @@ export function DocumentsWorkspaceProvider({ children }: { children: ReactNode }
     try {
       await moveDocumentsToFolder(docIds, targetId);
       for (const id of folderIds) await moveFolderRoute(user, id, targetId);
-      if (folderIds.length) setFolders(await getUserFolders(userDoc.uid));
+      if (folderIds.length) setFolders(await getUserFolders(ownerKey));
       const n = docIds.length + folderIds.length;
       notify({ kind: 'ok', text: `${n} elemento${n !== 1 ? 's' : ''} movido${n !== 1 ? 's' : ''} a ${targetName}` });
     } catch (err) {
       setDocs(prevDocs);
-      if (folderIds.length) setFolders(await getUserFolders(userDoc.uid).catch(() => folders));
+      if (folderIds.length) setFolders(await getUserFolders(ownerKey).catch(() => folders));
       notify({ kind: 'error', text: (err as Error)?.message || 'No se pudo mover.' });
     }
   }, [docs, folders, foldersById, notify, user, userDoc.uid]);

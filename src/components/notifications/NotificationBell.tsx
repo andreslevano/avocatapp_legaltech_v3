@@ -7,16 +7,19 @@ import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { canUseContracts } from '@/lib/contracts/config';
 import { watchNotifications } from '@/lib/contracts/client';
+import { useSpace } from '@/contexts/SpaceContext';
 
 export default function NotificationBell() {
   const { user, userDoc } = useAppAuth();
+  const { space } = useSpace();
+  const orgId = space.kind === 'org' ? space.orgId : null;
   const enabled = canUseContracts(userDoc.plan, user);
   const [unread, setUnread] = useState(0);
 
   useEffect(() => {
     if (!enabled || !user) return;
-    return watchNotifications(user.uid, ns => setUnread(ns.filter(n => !n.readAt).length));
-  }, [enabled, user]);
+    return watchNotifications(user.uid, ns => setUnread(ns.filter(n => !n.readAt).length), 50, orgId);
+  }, [enabled, user, orgId]);
 
   if (!enabled) return null;
   return (

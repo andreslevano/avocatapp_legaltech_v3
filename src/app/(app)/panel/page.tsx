@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { getCases, getClients, type CaseDoc, type ClientDoc } from '@/lib/firestore';
 import AppHeader from '@/components/layout/AppHeader';
 import KPICard from '@/components/dashboard/KPICard';
@@ -20,6 +21,7 @@ import type { Contract } from '@/lib/contracts/types';
 
 export default function PanelPage() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const router = useRouter();
 
   // Phase 5c: documents waiting for a signature (latest request per document, live).
@@ -27,7 +29,7 @@ export default function PanelPage() {
   const [awaitingSignature, setAwaitingSignature] = useState<number | null>(null);
   useEffect(() => {
     if (!docusignOn || !user) return;
-    return watchSignatureStatuses(user.uid, m => {
+    return watchSignatureStatuses(ownerKey, m => {
       let n = 0;
       m.forEach(s => { if (isActiveStatus(s.status)) n++; });
       setAwaitingSignature(n);
@@ -39,7 +41,7 @@ export default function PanelPage() {
   const [contracts, setContracts] = useState<Contract[]>([]);
   useEffect(() => {
     if (!contractsOn || !user) return;
-    return watchContracts(user.uid, setContracts);
+    return watchContracts(ownerKey, setContracts);
   }, [contractsOn, user]);
 
   const [cases, setCases] = useState<CaseDoc[]>([]);
@@ -55,7 +57,7 @@ export default function PanelPage() {
 
   useEffect(() => {
     if (!userDoc.uid || userDoc.plan !== 'Abogados') return;
-    Promise.all([getCases(userDoc.uid), getClients(userDoc.uid)])
+    Promise.all([getCases(ownerKey), getClients(ownerKey)])
       .then(([c, cl]) => { setCases(c); setClients(cl); })
       .catch(() => {})
       .finally(() => setLoading(false));

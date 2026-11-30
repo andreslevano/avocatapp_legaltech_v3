@@ -7,14 +7,16 @@ import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { NegotiationStatusChip } from '@/components/negotiations/shared';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { watchNegotiations } from '@/lib/negotiations/client';
 import { effectiveStatus } from '@/lib/negotiations/rules';
 import type { Negotiation } from '@/lib/negotiations/types';
 
 export default function Page() {
   const { user } = useAppAuth();
+  const { ownerKey } = useSpace();
   const [items, setItems] = useState<Negotiation[] | null>(null);
-  useEffect(() => (user ? watchNegotiations(user.uid, setItems) : undefined), [user]);
+  useEffect(() => (user ? watchNegotiations(ownerKey, setItems) : undefined), [user]);
 
   return (
     <div className="flex flex-col h-full">

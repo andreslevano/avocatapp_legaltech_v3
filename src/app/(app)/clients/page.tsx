@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { collection, addDoc, doc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
+import { ownerFields } from '@/lib/space/client';
 import { getClients, getCases, type ClientDoc, type CaseDoc } from '@/lib/firestore';
 import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
@@ -46,6 +48,7 @@ const EMPTY_FORM: NewClientForm = {
 
 export default function ClientsPage() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const requestableDocs = availableDocs(user);
   const [clients, setClients] = useState<ClientDoc[]>([]);
   const [cases,   setCases]   = useState<CaseDoc[]>([]);
@@ -78,11 +81,11 @@ export default function ClientsPage() {
 
   useEffect(() => {
     if (!userDoc.uid) return;
-    Promise.all([getClients(userDoc.uid), getCases(userDoc.uid)])
+    Promise.all([getClients(ownerKey), getCases(ownerKey)])
       .then(([cls, cs]) => { setClients(cls); setCases(cs); })
       .catch(() => {})
       .finally(() => setLoading(false));
-    getUserDocuments(userDoc.uid).then(setDocuments).catch(() => setDocuments([]));
+    getUserDocuments(ownerKey).then(setDocuments).catch(() => setDocuments([]));
   }, [userDoc.uid]);
 
   const openCreate = () => {
@@ -204,7 +207,7 @@ export default function ClientsPage() {
         ));
       } else {
         const docRef = await addDoc(collection(db, 'clients'), {
-          userId: userDoc.uid,
+          ...ownerFields(ownerKey),
           ...payload,
           activeCases: 0,
           lastCaseDate: serverTimestamp(),
@@ -213,7 +216,7 @@ export default function ClientsPage() {
         });
         const newClient: ClientDoc = {
           id: docRef.id,
-          userId: userDoc.uid,
+          userId: ownerKey,
           ...payload,
           activeCases: 0,
           lastCaseDate: null as unknown as Timestamp,
@@ -537,7 +540,7 @@ export default function ClientsPage() {
       {showImport && (
         <ImportClientsModal
           user={user}
-          userId={userDoc.uid}
+          userId={ownerKey}
           requestableDocs={requestableDocs}
           onRequestSent={(id, r, docs) => {
             applyRequest(id, r, docs);

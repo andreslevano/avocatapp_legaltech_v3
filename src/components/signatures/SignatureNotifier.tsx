@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { canUseDocusign } from '@/lib/docusign/config';
 import { watchSignatureRequests } from '@/lib/signatures/client';
 import type { SignatureRequest } from '@/lib/signatures/types';
@@ -22,6 +23,7 @@ const snapshotOf = (r: SignatureRequest) => ({
 
 export default function SignatureNotifier() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const enabled = canUseDocusign(userDoc.plan, user);
   const seen = useRef<Map<string, ReturnType<typeof snapshotOf>> | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -29,7 +31,7 @@ export default function SignatureNotifier() {
   useEffect(() => {
     if (!enabled || !user) return;
     seen.current = null;
-    return watchSignatureRequests(user.uid, rs => {
+    return watchSignatureRequests(ownerKey, rs => {
       const prev = seen.current;
       const next = new Map(rs.map(r => [r.id, snapshotOf(r)]));
       seen.current = next;

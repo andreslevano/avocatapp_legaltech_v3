@@ -3,12 +3,13 @@
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { collection, query, where, onSnapshot } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import type { UserDoc } from '@/lib/auth';
 import { useSidebar } from '@/contexts/SidebarContext';
 import { useDocumentsWorkspace } from '@/contexts/DocumentsWorkspaceContext';
 import FolderTree from '@/components/documents/FolderTree';
+import { useSpace } from '@/contexts/SpaceContext';
+import { watchOwnedDocs } from '@/lib/space/client';
 
 interface CaseItem {
   id: string;
@@ -35,20 +36,20 @@ export default function Sidebar({ userDoc }: SidebarProps) {
   const pathname = usePathname();
   const { open, close } = useSidebar();
   const workspace = useDocumentsWorkspace();
+  const { ownerKey } = useSpace();
 
   const isLawyer = userDoc.plan === 'Abogados';
   // On /documents the panel shows the folder tree instead of the cases list.
   const showFolders = workspace.enabled && (pathname === '/documents' || !!pathname?.startsWith('/documents/'));
 
   useEffect(() => {
-    if (!isLawyer || !db || !userDoc.uid) return;
-    // Live: a case created (or renamed) elsewhere appears here without reloading.
-    const q = query(collection(db, 'cases'), where('userId', '==', userDoc.uid));
-    return onSnapshot(q, snap => {
-      const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as CaseItem));
+    if (!isLawyer || !db || !ownerKey) return;
+    // Live: a case created (or renamed) elsewhere appears here without reloading. Active space only.
+    return watchOwnedDocs('cases', ownerKey, [], ds => {
+      const docs = ds.map(d => ({ id: d.id, ...d.data() } as CaseItem));
       setCases(docs.sort((a, b) => (a.title ?? '').localeCompare(b.title ?? '')));
-    }, () => {});
-  }, [userDoc.uid, isLawyer]);
+    });
+  }, [ownerKey, isLawyer]);
 
   // Non-Abogados: render nothing (no sidebar panel)
   if (!isLawyer) return null;

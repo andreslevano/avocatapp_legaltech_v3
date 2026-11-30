@@ -57,7 +57,7 @@ export const PERSONAL: Space = { kind: 'personal' };
 
 export const ORG_KEY_PREFIX = 'org:';
 export const orgOwnerKey = (orgId: string) => `${ORG_KEY_PREFIX}${orgId}`;
-export const isOrgOwnerKey = (k: unknown): k is string => typeof k === 'string' && k.startsWith(ORG_KEY_PREFIX);
+export const isOrgOwnerKey = (k: unknown): boolean => typeof k === 'string' && k.startsWith(ORG_KEY_PREFIX);
 export const orgIdFromKey = (k: string) => (isOrgOwnerKey(k) ? k.slice(ORG_KEY_PREFIX.length) : null);
 /** The value stored in `userId` / `ownerId` for data created in this space. */
 export const ownerKeyOf = (space: Space, uid: string) => (space.kind === 'org' ? orgOwnerKey(space.orgId) : uid);

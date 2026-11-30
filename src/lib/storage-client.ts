@@ -1,7 +1,9 @@
 import { ref, uploadBytes, getDownloadURL, deleteObject } from 'firebase/storage';
+import { getOwnedDocs, ownerFields, storageRootFor, watchOwnedDocs } from '@/lib/space/client';
+import { isOrgOwnerKey } from '@/lib/orgs/core';
 import {
-  collection, addDoc, serverTimestamp, query, where, getDocs,
-  updateDoc, deleteDoc, doc as firestoreDoc, getDoc, onSnapshot,
+  collection, addDoc, serverTimestamp, where,
+  updateDoc, deleteDoc, doc as firestoreDoc, getDoc,
 } from 'firebase/firestore';
 import { storage, db } from '@/lib/firebase';
 import { stampedFileName } from '@/lib/file-stamp';
@@ -78,10 +80,12 @@ export async function saveDocumentToStorage(params: {
   const name = source === 'generated' ? stampedFileName(params.name, new Date()) : params.name;
   if (!storage || !db) throw new Error('Firebase no disponible');
 
+  // Owner key (phase 3): users/{uid}/{plan}/… or orgs/{orgId}/… in an Empresa space.
   const userType = PLAN_FOLDER[plan] ?? 'autoservicio';
   const subFolder = caseId ? `casos/${caseId}` : 'generacion-escritos';
   const ts = Date.now();
-  const storagePath = `users/${userId}/${userType}/${subFolder}/${ts}_${name}`;
+  const base = isOrgOwnerKey(userId) ? storageRootFor(userId) : `${storageRootFor(userId)}/${userType}`;
+  const storagePath = `${base}/${subFolder}/${ts}_${name}`;
   const storageRef = ref(storage, storagePath);
 
   await uploadBytes(storageRef, blob, { contentType: blob.type });
@@ -91,7 +95,7 @@ export async function saveDocumentToStorage(params: {
   let pdfDownloadUrl: string | undefined;
   if (pdfBlob) {
     const pdfName = name.replace(/\.[^.]+$/, '.pdf');
-    const pdfPath = `users/${userId}/${userType}/${subFolder}/${ts}_${pdfName}`;
+    const pdfPath = `${base}/${subFolder}/${ts}_${pdfName}`;
     const pdfRef = ref(storage, pdfPath);
     await uploadBytes(pdfRef, pdfBlob, { contentType: 'application/pdf' });
     pdfDownloadUrl = await getDownloadURL(pdfRef);
@@ -99,7 +103,7 @@ export async function saveDocumentToStorage(params: {
 
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   const firestorePayload: Record<string, unknown> = {
-    userId,
+    ...ownerFields(userId),
     caseId: caseId ?? null,
     name,
     type: ext,
@@ -141,14 +145,14 @@ export async function uploadDocument(
   if (!storage || !db) throw new Error('Firebase no disponible');
 
   const ext = file.name.split('.').pop() ?? '';
-  const storagePath = `users/${userId}/documents/${Date.now()}_${file.name}`;
+  const storagePath = `${storageRootFor(userId)}/documents/${Date.now()}_${file.name}`;
   const storageRef = ref(storage, storagePath);
 
   await uploadBytes(storageRef, file, { contentType: file.type });
   const downloadUrl = await getDownloadURL(storageRef);
 
   const docRef = await addDoc(collection(db, 'documents'), {
-    userId,
+    ...ownerFields(userId),
     caseId: caseId ?? null,
     name: file.name,
     type: ext.toLowerCase(),
@@ -186,32 +190,22 @@ function sortByCreatedAt(docs: DocumentRecord[]): DocumentRecord[] {
 export async function getUserDocuments(userId: string): Promise<DocumentRecord[]> {
   if (!db) return [];
   // No orderBy — avoids composite index requirement; sort client-side instead
-  const q = query(
-    collection(db, 'documents'),
-    where('userId', '==', userId)
-  );
-  const snap = await getDocs(q);
-  const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as DocumentRecord));
+  const snap = await getOwnedDocs('documents', userId);
+  const docs = snap.map(d => ({ id: d.id, ...d.data() } as DocumentRecord));
   return sortByCreatedAt(docs);
 }
 
 export async function getCaseDocuments(userId: string, caseId: string): Promise<DocumentRecord[]> {
   if (!db) return [];
-  const q = query(
-    collection(db, 'documents'),
-    where('userId', '==', userId),
-    where('caseId', '==', caseId)
-  );
-  const snap = await getDocs(q);
-  const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as DocumentRecord));
+  const snap = await getOwnedDocs('documents', userId, [where('caseId', '==', caseId)]);
+  const docs = snap.map(d => ({ id: d.id, ...d.data() } as DocumentRecord));
   return sortByCreatedAt(docs);
 }
 
 /** Live list of a case's documents: uploads that finish after the page opened appear on their own. */
 export function watchCaseDocuments(userId: string, caseId: string, cb: (docs: DocumentRecord[]) => void): () => void {
   if (!db) return () => {};
-  const q = query(collection(db, 'documents'), where('userId', '==', userId), where('caseId', '==', caseId));
-  return onSnapshot(q, snap => cb(sortByCreatedAt(snap.docs.map(d => ({ id: d.id, ...d.data() } as DocumentRecord)))), () => {});
+  return watchOwnedDocs('documents', userId, [where('caseId', '==', caseId)], docs => cb(sortByCreatedAt(docs.map(d => ({ id: d.id, ...d.data() } as DocumentRecord)))));
 }
 
 export function formatBytes(bytes: number): string {

@@ -6,6 +6,7 @@ import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
 import CostLabel from '@/components/credits/CostLabel';
 import { getUserDocuments, getDocumentById, type DocumentRecord } from '@/lib/storage-client';
@@ -98,6 +99,7 @@ export default function AnalisisPage() {
 
 function AnalisisPageContent() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const brand = useDocBranding();
   const searchParams = useSearchParams();
   const docId = searchParams?.get('docId') ?? null;
@@ -130,7 +132,7 @@ function AnalisisPageContent() {
   const [assignedCase, setAssignedCase]   = useState<CaseDoc | null>(null);
 
   useEffect(() => {
-    getCases(userDoc.uid).then(setCases).catch(() => {});
+    getCases(ownerKey).then(setCases).catch(() => {});
   }, [userDoc.uid]);
 
   // ── Auto-load from ?docId param ──────────────────────────────────
@@ -183,7 +185,7 @@ function AnalisisPageContent() {
     setShowPicker(true);
     if (docs.length) return;
     setLoadingDocs(true);
-    try { setDocs(await getUserDocuments(userDoc.uid)); }
+    try { setDocs(await getUserDocuments(ownerKey)); }
     catch { /* ignore */ }
     setLoadingDocs(false);
   };
@@ -250,7 +252,7 @@ function AnalisisPageContent() {
       await saveAnalysisDocument({
         content: md,
         title:   `Análisis — ${result.tipo || selectedName || 'Documento'}`,
-        userId:  userDoc.uid,
+        userId:  ownerKey,
         plan:    userDoc.plan ?? 'Abogados',
         caseId:  caseId ?? null,
         branding: brand.word, pdfBranding: brand.pdf,

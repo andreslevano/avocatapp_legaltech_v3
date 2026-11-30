@@ -6,6 +6,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { deadlineStatus, type LegalStatus } from '@/lib/tokens';
 import { StatusTag } from '@/components/ui/StatusTag';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { getCases, type CaseDoc, type CaseStatus } from '@/lib/firestore';
 import AppHeader from '@/components/layout/AppHeader';
 import type { Timestamp } from 'firebase/firestore';
@@ -67,6 +68,7 @@ export default function CasesPage() {
 
 function CasesPageInner() {
   const { userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -84,7 +86,7 @@ function CasesPageInner() {
 
   useEffect(() => {
     if (!userDoc.uid) return;
-    getCases(userDoc.uid)
+    getCases(ownerKey)
       .then(setCases)
       .catch(() => {})
       .finally(() => setLoading(false));

@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { useDocumentsWorkspace } from '@/contexts/DocumentsWorkspaceContext';
 import { createFolder as createFolderDoc, moveDocumentsToFolder } from '@/lib/folders/client';
 import {
@@ -234,7 +234,7 @@ function DeleteFolderDialog({ folder, onClose }: { folder: FolderRecord; onClose
 
 function AutoOrganizeModal({ onClose }: { onClose: () => void }) {
   const ws = useDocumentsWorkspace();
-  const { userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
 
@@ -253,7 +253,7 @@ function AutoOrganizeModal({ onClose }: { onClose: () => void }) {
         const lower = name.toLocaleLowerCase('es');
         const existing = known.find(f => (f.parentId ?? null) === (parent?.id ?? null) && f.name.toLocaleLowerCase('es') === lower);
         if (existing) return existing;
-        const created = await createFolderDoc(userDoc.uid, name, parent);
+        const created = await createFolderDoc(ownerKey, name, parent);
         known.push(created);
         return created;
       };

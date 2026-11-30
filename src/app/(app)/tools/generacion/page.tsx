@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/Button';
 import { AIDisclaimer } from '@/components/ui/AIDisclaimer';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { saveAnalysisDocument, downloadAsWord, downloadAsPdf } from '@/lib/agent-export';
 import { useDocBranding } from '@/hooks/useDocBranding';
 import { creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
@@ -188,6 +189,7 @@ const ROLES = ['Demandante','Demandado','Actor','Parte actora','Parte demandada'
 
 export default function GeneracionPage() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const brand = useDocBranding();
 
   // Step machine
@@ -261,7 +263,7 @@ export default function GeneracionPage() {
     const caseId = q.get('caseId');
     if (caseId) {
       getCase(caseId).then(c => {
-        if (!c || c.userId !== userDoc.uid) return;
+        if (!c || c.userId !== ownerKey) return;
         setForCase(c);
         const a = c.assessment;
         const hechos = [c.notes?.trim(), a?.resumen?.trim() && a.resumen.trim() !== c.notes?.trim() ? `Resumen: ${a.resumen.trim()}` : '']
@@ -295,7 +297,7 @@ export default function GeneracionPage() {
     setShowDocPicker(true);
     if (pickerDocs.length) return;
     setLoadingPicker(true);
-    try { setPickerDocs(await getUserDocuments(userDoc.uid)); } catch { /* ignore */ }
+    try { setPickerDocs(await getUserDocuments(ownerKey)); } catch { /* ignore */ }
     setLoadingPicker(false);
   };
 
@@ -354,7 +356,7 @@ export default function GeneracionPage() {
         saveAnalysisDocument({
           content: accumulated,
           title:   `${docLabel} — ${new Date().toLocaleDateString('es-ES')}`,
-          userId:  userDoc.uid,
+          userId:  ownerKey,
           plan:    userDoc.plan ?? 'Abogados',
           caseId:  forCase?.id ?? null,
           branding: brand.word, pdfBranding: brand.pdf,

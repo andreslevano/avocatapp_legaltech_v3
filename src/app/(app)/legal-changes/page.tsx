@@ -10,6 +10,7 @@ import { db } from '@/lib/firebase';
 import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { canUseContracts } from '@/lib/contracts/config';
 import { watchContracts } from '@/lib/contracts/client';
 import { formatContractDate } from '@/lib/contracts/dates';
@@ -24,6 +25,7 @@ import NdaCheckSheet, { VERDICT_ICON, VERDICT_STYLE } from '@/components/legal/N
 
 export default function LegalChangesPage() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const enabled = canUseContracts(userDoc.plan, user);
   const [changes, setChanges] = useState<LegalChange[]>([]);
   const [baseline, setBaseline] = useState<BaselineItem[] | null>(null);
@@ -35,7 +37,7 @@ export default function LegalChangesPage() {
     if (!enabled || !user || !db) return;
     const offs = [
       watchChanges('approved', setChanges),
-      watchContracts(user.uid, setContracts),
+      watchContracts(ownerKey, setContracts),
       onSnapshot(collection(db, 'legal_baseline'),
         s => setBaseline(s.empty ? DEFAULT_BASELINE : s.docs.map(d => ({ id: d.id, ...d.data() } as BaselineItem)).filter(b => b.active)),
         () => setBaseline(DEFAULT_BASELINE)),

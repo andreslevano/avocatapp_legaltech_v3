@@ -6,6 +6,7 @@ import Link from 'next/link';
 import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { getCases, createCase, updateCase, type CaseDoc } from '@/lib/firestore';
 import { saveAnalysisDocument } from '@/lib/agent-export';
 import { useDocBranding } from '@/hooks/useDocBranding';
@@ -71,6 +72,7 @@ const INPUT = 'w-full bg-bg border border-border rounded-lg px-3 py-2 text-small
 // ── Gmail tab ─────────────────────────────────────────────────────────────────
 
 function GmailTab({ user, userDoc }: { user: ReturnType<typeof useAppAuth>['user']; userDoc: ReturnType<typeof useAppAuth>['userDoc']; }) {
+  const { ownerKey } = useSpace();
   const brand = useDocBranding();
   // Mail accounts (Gmail / Outlook) and the provider of the login email (/api/email/status).
   const [status, setStatus]           = useState<EmailStatus | null>(null);
@@ -110,7 +112,7 @@ function GmailTab({ user, userDoc }: { user: ReturnType<typeof useAppAuth>['user
   const [docSaved, setDocSaved]       = useState('');
 
   useEffect(() => {
-    if (user?.uid) getCases(user.uid).then(setCases).catch(() => {});
+    if (user?.uid) getCases(ownerKey).then(setCases).catch(() => {});
   }, [user?.uid]);
 
   /** `account`: 'login' preselects the Avocat login email; 'other' lets the provider ask. */
@@ -203,7 +205,7 @@ function GmailTab({ user, userDoc }: { user: ReturnType<typeof useAppAuth>['user
   const handleCreateCase = async () => {
     setSavingCase(true);
     try {
-      const id = await createCase(user.uid, {
+      const id = await createCase(ownerKey, {
         title:  caseForm.title || 'Caso desde email',
         type:   caseForm.type as CaseDoc['type'],
         status: 'active',
@@ -433,7 +435,7 @@ function GmailTab({ user, userDoc }: { user: ReturnType<typeof useAppAuth>['user
                         await saveAnalysisDocument({
                           content: md,
                           title: `Análisis email — ${analysis.categoria}`,
-                          userId: user.uid,
+                          userId: ownerKey,
                           plan: userDoc.plan ?? 'Abogados',
                           branding: brand.word, pdfBranding: brand.pdf,
                         });

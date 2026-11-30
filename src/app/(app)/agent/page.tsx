@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { getCase, type CaseDoc } from '@/lib/firestore';
 import { getCaseDocuments, type DocumentRecord } from '@/lib/storage-client';
 import AppHeader from '@/components/layout/AppHeader';
@@ -17,6 +18,7 @@ const PLAN_SUBTITLE: Record<string, string> = {
 
 function AgentContent() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const searchParams = useSearchParams();
 
   const caseId      = searchParams?.get('caseId')     ?? null;
@@ -30,10 +32,10 @@ function AgentContent() {
   useEffect(() => {
     if (!caseId) return;
     getCase(caseId).then(c => {
-      if (c && c.userId === userDoc.uid) {
+      if (c && c.userId === ownerKey) {
         setCaseDoc(c);
         // Fetch documents stored for this case
-        getCaseDocuments(userDoc.uid, c.id).then(setCaseDocs).catch(() => {});
+        getCaseDocuments(ownerKey, c.id).then(setCaseDocs).catch(() => {});
       }
     }).catch(() => {});
   }, [caseId, userDoc.uid]);

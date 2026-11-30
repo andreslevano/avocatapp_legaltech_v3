@@ -8,6 +8,7 @@ import { collection, doc, serverTimestamp, writeBatch, type Timestamp } from 'fi
 import { db } from '@/lib/firebase';
 import type { ClientDoc } from '@/lib/firestore';
 import { toClientFields, type ImportRow } from './import';
+import { ownerFields } from '@/lib/space/client';
 
 /** Firestore allows 500 writes per batch; stay well under it. */
 const CHUNK = 200;
@@ -37,7 +38,7 @@ export async function commitClientImport(
       const ref = doc(collection(db, 'clients'));
       const fields = toClientFields(r.values);
       batch.set(ref, {
-        userId, ...fields,
+        ...ownerFields(userId), ...fields,
         activeCases: 0, lastCaseDate: serverTimestamp(), status: 'active',
         createdAt: serverTimestamp(), importId, source: 'excel-import',
       });

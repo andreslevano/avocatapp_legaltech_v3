@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/Button';
 import { Alert } from '@/components/ui/Alert';
 import SignAndSendButton from '@/components/signatures/SignAndSendButton';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { useDocBranding } from '@/hooks/useDocBranding';
 import { buildPdfBlob, buildWordBlob, type DocMeta } from '@/lib/agent-export';
 import { saveDocumentToStorage } from '@/lib/storage-client';
@@ -319,6 +320,7 @@ function ClauseResponse({ c, d, error, onChange }: { c: NegClause; d: Draft; err
 
 function Agreed({ n, events }: { n: Negotiation; events: Ev[] }) {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const brand = useDocBranding({ company: MFW_NDA_TEMPLATE.company, cif: MFW_NDA_TEMPLATE.cif, member: true });
   const [final, setFinal] = useState<{ markdown: string; documentId: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -340,7 +342,7 @@ function Agreed({ n, events }: { n: Negotiation; events: Ev[] }) {
       const { blob } = buildWordBlob(markdown, title, undefined, meta, brand.word);
       const pdf = await buildPdfBlob(markdown, title, undefined, meta, brand.pdf).catch(() => null);
       const record = await saveDocumentToStorage({
-        userId: user.uid, plan: userDoc.plan ?? 'Abogados', blob, name: `${base}.doc`, caseId: null,
+        userId: ownerKey, plan: userDoc.plan ?? 'Abogados', blob, name: `${base}.doc`, caseId: null,
         clientId: n.clientId, source: 'generated', pdfBlob: pdf?.blob ?? undefined,
       });
       await linkFinalDocument(user, n.id, record.id);

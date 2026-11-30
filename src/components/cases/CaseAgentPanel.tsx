@@ -11,6 +11,7 @@ import type { Message } from '@/components/agent/AgentMessage';
 import type { UserDoc } from '@/lib/auth';
 import { getConversations, type CaseDoc, type ConversationDoc } from '@/lib/firestore';
 import type { DocumentRecord } from '@/lib/storage-client';
+import { useSpace } from '@/contexts/SpaceContext';
 
 export interface CaseAgentPanelHandle {
   /** New conversation with this text in the box (e.g. a next step's question). */
@@ -38,12 +39,13 @@ const titleOf = (c: ConversationDoc) =>
   (c.title || c.messages?.find(m => m.role === 'user')?.content || 'Conversación').replace(/\s+/g, ' ').slice(0, 80);
 
 const CaseAgentPanel = forwardRef<CaseAgentPanelHandle, Props>(function CaseAgentPanel({ user, userDoc, caseDoc, caseDocs }, ref) {
+  const { ownerKey } = useSpace();
   const [convs, setConvs] = useState<ConversationDoc[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);   // conversation shown (null = new)
   const [chat, setChat] = useState<{ key: string; conv: ConversationDoc | null; prefill: { key: number; text: string } | null }>(
     { key: 'new-0', conv: null, prefill: null });
 
-  const load = useCallback(() => getConversations(userDoc.uid, caseDoc.id).then(setConvs).catch(() => setConvs([])), [userDoc.uid, caseDoc.id]);
+  const load = useCallback(() => getConversations(ownerKey, caseDoc.id).then(setConvs).catch(() => setConvs([])), [ownerKey, caseDoc.id]);
   useEffect(() => { load(); }, [load]);
 
   const startNew = useCallback((text?: string) => {

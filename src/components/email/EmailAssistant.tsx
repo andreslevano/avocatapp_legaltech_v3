@@ -20,6 +20,7 @@ import { saveAnalysisDocument } from '@/lib/agent-export';
 import { updateDocumentMeta } from '@/lib/storage-client';
 import { useDocBranding } from '@/hooks/useDocBranding';
 import type { EmailMessageFull, EmailProvider } from '@/lib/email/core';
+import { useSpace } from '@/contexts/SpaceContext';
 import {
   digestToMarkdown, MAX_ANALYSIS_EMAILS, type EmailDigest, type RankedEmail, type SearchPlan, type Suggestion, type Thread,
 } from '@/lib/email/assistant-core';
@@ -54,6 +55,7 @@ export interface EmailAssistantProps {
 }
 
 export default function EmailAssistant({ user, plan, provider, account, cases, onApiError, onOpenEmail, openId, error, setError }: EmailAssistantProps) {
+  const { ownerKey } = useSpace();
   const brand = useDocBranding();
   const [purpose, setPurpose] = useState('');
   const [keywords, setKeywords] = useState('');
@@ -72,7 +74,7 @@ export default function EmailAssistant({ user, plan, provider, account, cases, o
   const [analyzing, setAnalyzing] = useState(false);
   const [result, setResult] = useState<DigestResponse | null>(null);
   const [clients, setClients] = useState<ClientDoc[]>([]);
-  useEffect(() => { getClients(user.uid).then(setClients).catch(() => {}); }, [user.uid]);
+  useEffect(() => { getClients(ownerKey).then(setClients).catch(() => {}); }, [user.uid]);
 
   // Reset when the mailbox changes.
   useEffect(() => { setThreads(null); setResult(null); setPicked(new Set()); setAtts({}); setPickedAtts({}); }, [provider]);
@@ -283,6 +285,7 @@ function DigestView({ result, purpose, account, provider, user, plan, brand, cas
   brand: ReturnType<typeof useDocBranding>; cases: CaseDoc[]; clients: ClientDoc[]; setClients: (c: ClientDoc[]) => void;
   pickedIds: string[]; onOpenEmail: (id: string) => void; setError: (s: string) => void;
 }) {
+  const { ownerKey } = useSpace();
   const { digest: d, sources, suggestions, attachmentsRead } = result;
   const src = (f: number[]) => f.map(n => sources.find(s => s.n === n)).filter((s): s is Source => !!s);
   const Ref = ({ f }: { f: number[] }) => (
@@ -308,7 +311,7 @@ function DigestView({ result, purpose, account, provider, user, plan, brand, cas
     try {
       const md = digestToMarkdown(d, { purpose, account, sources });
       const rec = await saveAnalysisDocument({ content: md, title: `Informe emails — ${(purpose || sources[0]?.subject || 'conversación').slice(0, 60)}`,
-        userId: user.uid, plan, caseId: caseId || null, branding: brand.word, pdfBranding: brand.pdf });
+        userId: ownerKey, plan, caseId: caseId || null, branding: brand.word, pdfBranding: brand.pdf });
       if (clientId && rec?.id) await updateDocumentMeta(rec.id, { clientId });
       mark('report', caseId ? `/cases/${caseId}` : '/documents');
     } catch { setError('No se pudo guardar el informe.'); }
@@ -330,7 +333,7 @@ function DigestView({ result, purpose, account, provider, user, plan, brand, cas
   const createClient = async (s: Extract<Suggestion, { type: 'new_client' }>) => {
     setBusy(`new:${s.email}`);
     try {
-      const c = await createClientDoc(user.uid, { name: s.name, email: s.email, ...(s.organization ? { company: s.organization } : {}) });
+      const c = await createClientDoc(ownerKey, { name: s.name, email: s.email, ...(s.organization ? { company: s.organization } : {}) });
       setClients([c, ...clients]); setClientId(c.id);
       mark(`new:${s.email}`, '/clients');
     } catch { setError('No se pudo crear el cliente.'); }

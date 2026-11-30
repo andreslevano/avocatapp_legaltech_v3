@@ -4,7 +4,7 @@
 // Without a record it offers "Analizar como contrato".
 
 import { useEffect, useState } from 'react';
-import { collection, limit, onSnapshot, query, where } from 'firebase/firestore';
+import { limit, where } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { Button } from '@/components/ui/Button';
@@ -17,6 +17,8 @@ import { getNdaCheck, type NdaCheckResult } from '@/lib/legal/check-client';
 import { VERDICT_LABEL, type CheckVerdict } from '@/lib/legal/check';
 import LegalCheckRunner from '@/components/legal/LegalCheckRunner';
 import NdaCheckSheet, { VERDICT_ICON, VERDICT_STYLE } from '@/components/legal/NdaCheckSheet';
+import { useSpace } from '@/contexts/SpaceContext';
+import { watchOwnedDocs } from '@/lib/space/client';
 
 export const LIFECYCLE_STYLE: Record<string, string> = {
   active: 'text-success-text border-status-a-tiempo-border bg-success-subtle',
@@ -38,6 +40,7 @@ interface Props {
 
 export default function ContractCard({ documentId, documentType, onOpenSheet }: Props) {
   const { user } = useAppAuth();
+  const { ownerKey } = useSpace();
   const [c, setC] = useState<Contract | null | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -48,12 +51,11 @@ export default function ContractCard({ documentId, documentType, onOpenSheet }: 
     setError('');
     if (!db || !user) return;
     setC(undefined);
-    return onSnapshot(
-      query(collection(db, 'contracts'), where('userId', '==', user.uid), where('documentId', '==', documentId), limit(1)),
-      s => setC(s.empty ? null : ({ id: s.docs[0].id, ...s.docs[0].data() } as Contract)),
+    return watchOwnedDocs('contracts', ownerKey, [where('documentId', '==', documentId), limit(1)],
+      ds => setC(ds.length ? ({ id: ds[0].id, ...ds[0].data() } as Contract) : null),
       () => setC(null),
     );
-  }, [documentId, user]);
+  }, [documentId, user, ownerKey]);
 
   if (c === undefined || !user) return null;
 

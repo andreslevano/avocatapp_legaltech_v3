@@ -14,6 +14,7 @@ import SignDocumentSheet from '@/components/signatures/SignDocumentSheet';
 import { FileText, X } from 'lucide-react';
 import { consumeInBrowser, creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
 import { sourcesFromToolResult } from './CitationBlock';
+import { useSpace } from '@/contexts/SpaceContext';
 
 interface AgentChatProps {
   user: User;
@@ -49,6 +50,7 @@ interface SavedToast {
 
 
 export default function AgentChat({ user, userDoc, caseContext, caseDocuments = [], initialConversation, onConversation, prefill }: AgentChatProps) {
+  const { ownerKey } = useSpace();
   const [messages, setMessages] = useState<Message[]>(() => initialConversation?.messages ?? []);
   const [streaming, setStreaming] = useState(false);
   const [savedToast, setSavedToast] = useState<SavedToast | null>(null);
@@ -154,7 +156,7 @@ export default function AgentChat({ user, userDoc, caseContext, caseDocuments = 
               const bytes = Uint8Array.from(atob(att.base64), c => c.charCodeAt(0));
               const blob = new Blob([bytes], { type: att.mimeType });
               await saveDocumentToStorage({
-                userId: user.uid,
+                userId: ownerKey,
                 plan: userDoc.plan ?? '',
                 blob,
                 name: att.name,
@@ -272,7 +274,7 @@ export default function AgentChat({ user, userDoc, caseContext, caseDocuments = 
             const { blob, filename } = buildWordBlob(accumulated, undefined, undefined, undefined, brandRef.current.word, { academic });
             const pdfBlobResult = await buildPdfBlob(accumulated, filename.replace(/\.[^.]+$/, ''), undefined, undefined, brandRef.current.pdf, { academic }).catch(() => null);
             const record = await saveDocumentToStorage({
-              userId: user.uid,
+              userId: ownerKey,
               plan: userDoc.plan ?? '',
               blob,
               name: filename,

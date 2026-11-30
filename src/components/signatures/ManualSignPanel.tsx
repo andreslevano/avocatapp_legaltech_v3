@@ -8,6 +8,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { CheckCircle2, Plus, X } from 'lucide-react';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { useDocBranding } from '@/hooks/useDocBranding';
 import { Button } from '@/components/ui/Button';
 import { stampOwnerSignature } from '@/lib/doc-html';
@@ -40,6 +41,7 @@ function today(lang: 'es' | 'en') {
 
 export default function ManualSignPanel(p: Props) {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const { owner } = useDocBranding();                       // live: a signature drawn in Perfil shows up here
   const signatureUrl = ((owner as Record<string, unknown>).signatureUrl as string | undefined) ?? '';
   const ownerName = String((owner as Record<string, unknown>).displayName ?? userDoc.displayName ?? user.email ?? '');
@@ -104,7 +106,7 @@ export default function ManualSignPanel(p: Props) {
       if (!pdf) throw new Error('No se pudo generar el PDF. Intenta de nuevo.');
       stage = 'save'; setBusy('save');
       const record = await saveDocumentToStorage({
-        userId: user.uid, plan: userDoc.plan ?? 'Abogados',
+        userId: ownerKey, plan: userDoc.plan ?? 'Abogados',
         blob: new Blob(['﻿' + html], { type: 'application/msword' }),
         name: `${base}_firmado.doc`, caseId: doc.caseId ?? null, source: 'generated',
         pdfBlob: pdf.blob,

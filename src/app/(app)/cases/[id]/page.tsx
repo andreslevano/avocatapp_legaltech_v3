@@ -4,6 +4,7 @@ import { useEffect, useState, useRef, useCallback } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import {
   getCase, updateCase, addCaseComment, getClients, createClientDoc,
   type CaseDoc, type ClientDoc,
@@ -112,6 +113,7 @@ async function extractPdfTextLayer(file: File): Promise<string> {
 
 export default function CaseDetailPage() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const params  = useParams<{ id: string }>() ?? { id: '' };
   const router  = useRouter();
 
@@ -163,7 +165,7 @@ export default function CaseDetailPage() {
   useEffect(() => {
     // Live list: files still uploading from "Nuevo caso", imports and uploads from other tabs appear on their own.
     if (!params.id || !userDoc.uid) return;
-    return watchCaseDocuments(userDoc.uid, params.id, setCaseDocs);
+    return watchCaseDocuments(ownerKey, params.id, setCaseDocs);
   }, [params.id, userDoc.uid]);
   void importsDone;
 
@@ -177,11 +179,11 @@ export default function CaseDetailPage() {
     if (!params.id) return;
     Promise.all([
       getCase(params.id),
-      getClients(userDoc.uid),
-      getCaseDocuments(userDoc.uid, params.id),
+      getClients(ownerKey),
+      getCaseDocuments(ownerKey, params.id),
     ])
       .then(([c, cls, cdocs]) => {
-        if (!c || c.userId !== userDoc.uid) { setNotFound(true); return; }
+        if (!c || c.userId !== ownerKey) { setNotFound(true); return; }
         setCaseDoc(c);
         setClients(cls);
         setCaseDocs(cdocs);
@@ -244,7 +246,7 @@ export default function CaseDetailPage() {
         }
 
         const record = await saveDocumentToStorage({
-          userId: userDoc.uid,
+          userId: ownerKey,
           plan:   userDoc.plan ?? 'Abogados',
           blob:   file,
           name:   file.name,
@@ -278,7 +280,7 @@ export default function CaseDetailPage() {
     setShowDocPicker(true);
     if (pickerDocs.length) return;
     setLoadingPickerDocs(true);
-    try { setPickerDocs(await getUserDocuments(userDoc.uid)); }
+    try { setPickerDocs(await getUserDocuments(ownerKey)); }
     catch { /* ignore */ }
     setLoadingPickerDocs(false);
   };
@@ -326,7 +328,7 @@ export default function CaseDetailPage() {
     if (clientAssign.kind === 'new' && !clientAssign.data.displayName.trim()) return setClientError('Indica el nombre del nuevo cliente.');
     try {
       setSavingClient(true);
-      const client = clientAssign.kind === 'existing' ? clientAssign.client : await createClientDoc(userDoc.uid, newClientPayload(clientAssign.data));
+      const client = clientAssign.kind === 'existing' ? clientAssign.client : await createClientDoc(ownerKey, newClientPayload(clientAssign.data));
       if (clientAssign.kind === 'new') setClients(cs => [client, ...cs]);
       await handleLinkClient(client);
     } catch {

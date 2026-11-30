@@ -5,6 +5,7 @@ import { Timestamp } from 'firebase/firestore';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { createCase, createClientDoc, getClients, type CaseType, type ClientDoc } from '@/lib/firestore';
 import ClientAssign, { newClientFrom, newClientPayload, type ClientAssignment, type ClientSuggestion } from '@/components/clients/ClientAssign';
 import { confidentMatch } from '@/lib/clients/match';
@@ -239,6 +240,7 @@ function AssessmentPanel({ result }: { result: IntakeResult }) {
 
 export default function NewCasePage() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const router = useRouter();
 
   const [step,    setStep]    = useState<Step>('upload');
@@ -265,7 +267,7 @@ export default function NewCasePage() {
   const [assignment, setAssignment] = useState<ClientAssignment>({ kind: 'none' });
   const [suggestion, setSuggestion] = useState<ClientSuggestion | null>(null);
   useEffect(() => {
-    getClients(userDoc.uid).then(cs => {
+    getClients(ownerKey).then(cs => {
       setClients(cs);
       // From a client's panel: /cases/new?clientId=… → that client, already chosen.
       const pre = new URLSearchParams(window.location.search).get('clientId');
@@ -463,9 +465,9 @@ export default function NewCasePage() {
     try {
       // New client first, so the case is created linked to it.
       const client = assignment.kind === 'existing' ? assignment.client
-        : assignment.kind === 'new' ? await createClientDoc(userDoc.uid, newClientPayload(assignment.data))
+        : assignment.kind === 'new' ? await createClientDoc(ownerKey, newClientPayload(assignment.data))
         : null;
-      const id = await createCase(userDoc.uid, {
+      const id = await createCase(ownerKey, {
         title:    form.title.trim(),
         type:     form.type,
         status:   'active',
@@ -500,7 +502,7 @@ export default function NewCasePage() {
           extractedFiles.map(async ({ file, text }) => {
             try {
               const record = await saveDocumentToStorage({
-                userId: userDoc.uid,
+                userId: ownerKey,
                 plan:   userDoc.plan ?? 'Abogados',
                 blob:   file,
                 name:   file.name,

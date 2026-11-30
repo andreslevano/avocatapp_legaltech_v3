@@ -9,10 +9,12 @@ import { useRouter } from 'next/navigation';
 import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { canUseContracts } from '@/lib/contracts/config';
 import { contractAction, markNotificationsRead, runAlertsNow, watchContracts, watchNotifications, type AppNotification } from '@/lib/contracts/client';
 import { formatContractDate } from '@/lib/contracts/dates';
 import { LIFECYCLE_LABEL, type Contract } from '@/lib/contracts/types';
+import { orgIdFromKey } from '@/lib/orgs/core';
 
 const SEVERITY_DOT: Record<string, string> = { high: 'bg-danger', medium: 'bg-accent', low: 'bg-text-muted' };
 
@@ -25,6 +27,7 @@ const ACT_DONE: Record<Act, string> = {
 
 export default function NotificationsPage() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const router = useRouter();
   const enabled = canUseContracts(userDoc.plan, user);
   const [items, setItems] = useState<AppNotification[] | null>(null);
@@ -34,8 +37,8 @@ export default function NotificationsPage() {
 
   useEffect(() => {
     if (!enabled || !user) return;
-    const off1 = watchNotifications(user.uid, setItems, 100);
-    const off2 = watchContracts(user.uid, cs => setContracts(new Map(cs.map(c => [c.id, c]))));
+    const off1 = watchNotifications(user.uid, setItems, 100, orgIdFromKey(ownerKey));
+    const off2 = watchContracts(ownerKey, cs => setContracts(new Map(cs.map(c => [c.id, c]))));
     return () => { off1(); off2(); };
   }, [enabled, user]);
 

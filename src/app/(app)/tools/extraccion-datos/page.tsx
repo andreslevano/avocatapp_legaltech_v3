@@ -5,6 +5,7 @@ import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import Link from 'next/link';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { creditHeaders, handleOutOfCredits, newActionKey } from '@/lib/credits/client';
 import CostLabel from '@/components/credits/CostLabel';
 import { getUserDocuments, type DocumentRecord } from '@/lib/storage-client';
@@ -105,6 +106,7 @@ function exportXlsx(results: ExtractionResult[]) {
 
 export default function ExtraccionDatosPage() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const brand = useDocBranding();
 
   const [files, setFiles]           = useState<File[]>([]);
@@ -143,7 +145,7 @@ export default function ExtraccionDatosPage() {
     setShowPicker(true);
     if (docs.length) return;
     setLoadingDocs(true);
-    try { setDocs(await getUserDocuments(userDoc.uid)); }
+    try { setDocs(await getUserDocuments(ownerKey)); }
     catch { /* ignore */ }
     setLoadingDocs(false);
   };
@@ -214,7 +216,7 @@ ${text.slice(0, 12000)}`;
       await saveAnalysisDocument({
         content: resultsToMarkdown(results),
         title: `Extracción de datos — ${results.length} documento${results.length !== 1 ? 's' : ''}`,
-        userId: userDoc.uid,
+        userId: ownerKey,
         plan: userDoc.plan ?? 'Abogados',
         branding: brand.word, pdfBranding: brand.pdf,
       });

@@ -6,6 +6,7 @@
 import type { User } from 'firebase/auth';
 import { collection, doc, limit, onSnapshot, orderBy, query, updateDoc, where, writeBatch } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
+import { watchOwnedDocs } from '@/lib/space/client';
 import { handleOutOfCredits } from '@/lib/credits/client';
 import type { Contract, ContractEdit, DateKind } from './types';
 import type { AlertSeverity } from './alerts';
@@ -49,11 +50,10 @@ export function watchContract(id: string, cb: (c: Contract | null) => void): () 
     () => cb(null));
 }
 
+/** `uid` = the space's owner key (uid, or 'org:{orgId}'). */
 export function watchContracts(uid: string, cb: (cs: Contract[]) => void): () => void {
   if (!db) return () => {};
-  return onSnapshot(query(collection(db, 'contracts'), where('userId', '==', uid)),
-    s => cb(s.docs.map(d => ({ id: d.id, ...d.data() } as Contract))),
-    () => cb([]));
+  return watchOwnedDocs('contracts', uid, [], ds => cb(ds.map(d => ({ id: d.id, ...d.data() } as Contract))), () => cb([]));
 }
 
 // ── Notifications ───────────────────────────────────────────────
@@ -61,6 +61,8 @@ export function watchContracts(uid: string, cb: (cs: Contract[]) => void): () =>
 export interface AppNotification {
   id: string;
   userId: string;
+  /** Empresa notifications (phase 3); absent = personal. */
+  orgId?: string;
   type: 'contract_expiry' | 'legal_change' | 'data_request' | 'nda_negotiation';
   // contract_expiry (F3)
   contractId: string;
@@ -88,11 +90,15 @@ export interface AppNotification {
   createdAt: string;
 }
 
-export function watchNotifications(uid: string, cb: (ns: AppNotification[]) => void, max = 50): () => void {
+/**
+ * Notifications are addressed to a person (userId = recipient uid). Org notifications carry orgId: the
+ * bell shows the active space's only (`orgId` = null → personal ones).
+ */
+export function watchNotifications(uid: string, cb: (ns: AppNotification[]) => void, max = 50, orgId: string | null = null): () => void {
   if (!db) return () => {};
   return onSnapshot(
     query(collection(db, 'notifications'), where('userId', '==', uid), orderBy('createdAt', 'desc'), limit(max)),
-    s => cb(s.docs.map(d => ({ id: d.id, ...d.data() } as AppNotification))),
+    s => cb(s.docs.map(d => ({ id: d.id, ...d.data() } as AppNotification)).filter(n => (n.orgId ?? null) === orgId)),
     () => cb([]));
 }
 

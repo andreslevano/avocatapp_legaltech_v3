@@ -1,15 +1,17 @@
 import {
-  collection, addDoc, doc as firestoreDoc, getDocs, query, serverTimestamp, updateDoc, where, writeBatch,
+  collection, addDoc, doc as firestoreDoc, serverTimestamp, updateDoc, writeBatch,
 } from 'firebase/firestore';
 import type { User } from 'firebase/auth';
 import { db } from '@/lib/firebase';
+import { getOwnedDocs, ownerFields } from '@/lib/space/client';
 import { chunk } from './tree';
 import type { FolderDeleteMode, FolderRecord } from './types';
 
 export async function getUserFolders(userId: string): Promise<FolderRecord[]> {
   if (!db) return [];
-  const snap = await getDocs(query(collection(db, 'folders'), where('userId', '==', userId)));
-  return snap.docs.map(d => ({ id: d.id, ...d.data() } as FolderRecord));
+  // userId = the space's owner key (uid, or 'org:{orgId}' — src/lib/space/client.ts).
+  const snap = await getOwnedDocs('folders', userId);
+  return snap.map(d => ({ id: d.id, ...d.data() } as FolderRecord));
 }
 
 /** Simple create — validated by Firestore rules (owner, name, parent ownership, ancestors, depth). */
@@ -17,7 +19,7 @@ export async function createFolder(userId: string, name: string, parent: FolderR
   if (!db) throw new Error('Firebase no disponible');
   const ancestors = parent ? [...parent.ancestors, parent.id] : [];
   const data = {
-    userId,
+    ...ownerFields(userId),
     name: name.trim(),
     parentId: parent?.id ?? null,
     ancestors,

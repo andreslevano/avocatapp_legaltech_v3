@@ -14,6 +14,11 @@ import {
 } from 'firebase/firestore';
 import { db } from '@/lib/firebase';
 import type { DataRequestStatus, DocId } from '@/lib/data-requests/catalog';
+import { getOwnedDocs, ownerFields } from '@/lib/space/client';
+import { isOrgOwnerKey, orgIdFromKey } from '@/lib/orgs/core';
+
+// Owner keys (phase 3): every `userId` argument below is the space's owner key — the uid in the personal
+// space, 'org:{orgId}' in an Empresa (useSpace().ownerKey). Org records also carry orgId + createdBy.
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -52,7 +57,12 @@ export interface CaseComment {
 
 export interface CaseDoc {
   id: string;
+  /** Owner key: uid, or 'org:{orgId}'. */
   userId: string;
+  orgId?: string;
+  createdBy?: string;
+  /** Org cases: members assigned (scope 'assigned'); server-written. */
+  assignees?: string[];
   title: string;
   type: CaseType;
   status: CaseStatus;
@@ -72,6 +82,7 @@ export interface CaseDoc {
 export interface ClientDoc {
   id: string;
   userId: string;
+  orgId?: string;
   name: string;
   email: string;
   phone?: string;
@@ -134,10 +145,8 @@ function tsSeconds(ts: unknown): number {
 
 export async function getCases(userId: string): Promise<CaseDoc[]> {
   if (!db) return [];
-  const snap = await getDocs(
-    query(collection(db, 'cases'), where('userId', '==', userId))
-  );
-  const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as CaseDoc));
+  const snap = await getOwnedDocs('cases', userId);
+  const docs = snap.map(d => ({ id: d.id, ...d.data() } as CaseDoc));
   return docs.sort((a, b) => tsSeconds(b.updatedAt) - tsSeconds(a.updatedAt));
 }
 
@@ -160,7 +169,7 @@ export async function createCase(
   const { assessment, documentRefs, clientId, ...rest } = data;
   const payload: Record<string, unknown> = {
     ...rest,
-    userId,
+    ...ownerFields(userId),
     documents: [],
     deadline: data.deadline ?? null,
     createdAt: serverTimestamp(),
@@ -205,10 +214,8 @@ export async function deleteCase(caseId: string): Promise<void> {
 
 export async function getClients(userId: string): Promise<ClientDoc[]> {
   if (!db) return [];
-  const snap = await getDocs(
-    query(collection(db, 'clients'), where('userId', '==', userId))
-  );
-  const docs = snap.docs.map(d => ({ id: d.id, ...d.data() } as ClientDoc));
+  const snap = await getOwnedDocs('clients', userId);
+  const docs = snap.map(d => ({ id: d.id, ...d.data() } as ClientDoc));
   return docs.sort((a, b) => tsSeconds(b.lastCaseDate) - tsSeconds(a.lastCaseDate));
 }
 
@@ -223,7 +230,7 @@ export async function createClientDoc(
     .map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]));
   const payload = { email: '', ...clean, name: data.name.trim() };
   const ref = await addDoc(collection(db, 'clients'), {
-    userId, ...payload, activeCases: 0, lastCaseDate: serverTimestamp(), status: 'active', createdAt: serverTimestamp(),
+    ...ownerFields(userId), ...payload, activeCases: 0, lastCaseDate: serverTimestamp(), status: 'active', createdAt: serverTimestamp(),
   });
   return { id: ref.id, userId, ...payload, activeCases: 0, lastCaseDate: null as unknown as Timestamp, status: 'active' } as ClientDoc;
 }
@@ -235,6 +242,15 @@ export async function getConversations(
   caseId?: string
 ): Promise<ConversationDoc[]> {
   if (!db) return [];
+  // Empresa space: the agent stores org chats in orgs/{orgId}/conversations (the author reads theirs).
+  if (isOrgOwnerKey(userId)) {
+    const uid = ownerFields(userId).createdBy!;
+    const base = collection(db, 'orgs', orgIdFromKey(userId)!, 'conversations');
+    const snap = await getDocs(caseId ? query(base, where('userId', '==', uid), where('caseId', '==', caseId)) : query(base, where('userId', '==', uid))).catch(() => null);
+    return (snap?.docs ?? []).map(d => ({ id: d.id, ...d.data(), resumable: true } as ConversationDoc))
+      .filter(c => (c.messages?.length ?? 0) > 0)
+      .sort((a, b) => tsSeconds(b.updatedAt) - tsSeconds(a.updatedAt));
+  }
   // The agent (/api/agent-v2) stores history in users/{uid}/conversations; older records live in
   // the top-level `conversations` collection. Read both; skip empty ones (a failed first turn).
   const legacy = caseId

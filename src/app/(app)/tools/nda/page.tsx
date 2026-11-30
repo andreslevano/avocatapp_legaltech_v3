@@ -7,6 +7,7 @@ import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { AIDisclaimer } from '@/components/ui/AIDisclaimer';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { downloadAsWord, downloadAsPdf, buildWordBlob, buildPdfBlob, type DocMeta } from '@/lib/agent-export';
 import { saveDocumentToStorage, getUserDocuments, type DocumentRecord } from '@/lib/storage-client';
 import { getClients, type ClientDoc } from '@/lib/firestore';
@@ -100,6 +101,7 @@ function ParteFields({ label, value, onChange, headerAction }: ParteFieldsProps)
 
 export default function NdaPage() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const router = useRouter();
   const ud = userDoc as unknown as Record<string, unknown>;
   const signatureUrl = (ud.signatureUrl as string) || undefined;
@@ -208,8 +210,8 @@ export default function NdaPage() {
 
   useEffect(() => {
     if (!user?.uid) return;
-    getUserDocuments(user.uid).then(setUserDocs).catch(() => {});
-    getClients(user.uid).then(setClients).catch(() => {});
+    getUserDocuments(ownerKey).then(setUserDocs).catch(() => {});
+    getClients(ownerKey).then(setClients).catch(() => {});
   }, [user?.uid]);
 
   const fillFromProfile = () => {
@@ -358,7 +360,7 @@ export default function NdaPage() {
       const { blob } = buildWordBlob(md, name, undefined, docMeta, brand.word, { draft: true });
       const pdf = await buildPdfBlob(md, name, undefined, docMeta, brand.pdf, { draft: true }).catch(() => null);
       const record = await saveDocumentToStorage({
-        userId: user.uid, plan: userDoc.plan ?? 'Autoservicio', blob, name: `${name}.doc`,
+        userId: ownerKey, plan: userDoc.plan ?? 'Autoservicio', blob, name: `${name}.doc`,
         caseId: null, clientId: selectedClientId || null, source: 'generated', status: 'Borrador',
         pdfBlob: pdf?.blob ?? undefined,
       });
@@ -390,7 +392,7 @@ export default function NdaPage() {
           // Generate PDF in parallel (fire — don't block if it fails)
           const pdfBlobResult = await buildPdfBlob(accumulated, ndaName, sig, docMeta, brand.pdf).catch(() => null);
           const record = await saveDocumentToStorage({
-            userId: user.uid,
+            userId: ownerKey,
             plan: userDoc.plan ?? 'Autoservicio',
             blob,
             name: `${ndaName}.doc`,

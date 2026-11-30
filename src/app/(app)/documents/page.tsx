@@ -3,6 +3,7 @@
 import { Suspense, useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { useDocumentsWorkspace } from '@/contexts/DocumentsWorkspaceContext';
 import {
   uploadDocument, updateDocumentMeta, deleteDocumentRecord, getDocumentById,
@@ -71,6 +72,7 @@ export default function DocumentsPage() {
 
 function DocumentsView() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const router = useRouter();
   const searchParams = useSearchParams();
   const ws = useDocumentsWorkspace();
@@ -93,7 +95,7 @@ function DocumentsView() {
   const fetchedSigned = useRef(new Set<string>());
   useEffect(() => {
     if (!docusignOn) return;
-    return watchSignatureStatuses(user.uid, setSigMap);
+    return watchSignatureStatuses(ownerKey, setSigMap);
   }, [docusignOn, user.uid]);
   useEffect(() => {
     if (!sigMap) return;
@@ -302,7 +304,7 @@ function DocumentsView() {
       const idToken = await user.getIdToken();
       let last: DocumentRecord | null = null;
       for (const file of files) {
-        const record = await uploadDocument(userDoc.uid, file, activeCaseId ?? null, enabled ? currentFolderId : null);
+        const record = await uploadDocument(ownerKey, file, activeCaseId ?? null, enabled ? currentFolderId : null);
         setDocs(prev => [record, ...prev]);
         triggerEmbed(record.id, idToken);
         last = record;

@@ -10,6 +10,7 @@ import { useRouter } from 'next/navigation';
 import AppHeader from '@/components/layout/AppHeader';
 import { Button } from '@/components/ui/Button';
 import { useAppAuth } from '@/contexts/AppAuthContext';
+import { useSpace } from '@/contexts/SpaceContext';
 import { buildPdfBlob, buildWordBlob, downloadAsPdf, downloadAsWord, type DocMeta } from '@/lib/agent-export';
 import { saveDocumentToStorage } from '@/lib/storage-client';
 import { getClients, type ClientDoc } from '@/lib/firestore';
@@ -56,6 +57,7 @@ const money = (n: number, currency: Currency) =>
 
 export default function ServicesContractPage() {
   const { user, userDoc } = useAppAuth();
+  const { ownerKey } = useSpace();
   const router = useRouter();
   const enabled = orgNdaTemplateFor(user) === 'mobilityforwork';
   // Org template: MOBIFORWORK header; the member's logo/colours/font (src/lib/branding.ts rule).
@@ -86,7 +88,7 @@ export default function ServicesContractPage() {
   const [notice, setNotice] = useState('');
   const [resumeSign, setResumeSign] = useState(false);
 
-  useEffect(() => { if (user?.uid) getClients(user.uid).then(setClients).catch(() => {}); }, [user?.uid]);
+  useEffect(() => { if (user?.uid) getClients(ownerKey).then(setClients).catch(() => {}); }, [user?.uid]);
 
   // "Preparar contrato" from Clientes (?clientId=…&requestId=…): preselect the client once the list loads.
   const [requestParams] = useState(readRequestParams);
@@ -206,7 +208,7 @@ export default function ServicesContractPage() {
       const { blob } = buildWordBlob(md, fileBase, undefined, META, brand.word);
       const pdf = await buildPdfBlob(md, fileBase, undefined, META, brand.pdf).catch(() => null);
       const record = await saveDocumentToStorage({
-        userId: user.uid, plan: userDoc.plan ?? 'Abogados', blob, name: `${fileBase}.doc`,
+        userId: ownerKey, plan: userDoc.plan ?? 'Abogados', blob, name: `${fileBase}.doc`,
         caseId: null, clientId: clientId || null, source: 'generated', pdfBlob: pdf?.blob ?? undefined,
       });
       setSavedDocId(record.id);
