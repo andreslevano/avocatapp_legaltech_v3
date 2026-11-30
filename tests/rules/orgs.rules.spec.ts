@@ -143,3 +143,13 @@ test('pooled credits: members see the balance; managers the buckets and every en
   await assertFails(getDoc(doc(as('editor'), 'credit_ledger/l2')));
   await assertFails(setDoc(doc(as('owner'), 'credit_accounts/o_acme01/buckets/free'), { remaining: 9999 }));
 });
+
+test('portal: share lists, externals and comments are server-only', async () => {
+  await assertFails(updateDoc(doc(as('editor'), 'documents/orgDoc'), { sharedWithEmails: ['spy@x.com'] }));
+  await assertFails(setDoc(doc(as('editor'), 'documents/sh1'), { userId: K, orgId: 'acme01', createdBy: 'editor', name: 'x', sharedWithEmails: ['a@b.es'] }));
+  await assertFails(setDoc(doc(as('editor'), 'documents/sh2'), { userId: 'editor', name: 'x', sharedWithEmails: ['a@b.es'] }));
+  await assertFails(setDoc(doc(as('owner'), 'org_externals/e1'), { orgId: 'acme01', email: 'a@b.es', status: 'active' }));
+  await assertFails(getDocs(query(collection(as('owner'), 'org_externals'), where('orgId', '==', 'acme01'))));
+  await assertFails(setDoc(doc(as('editor'), 'document_comments/c1'), { documentId: 'orgDoc', text: 'hola' }));
+});
+

@@ -244,7 +244,9 @@ service cloud.firestore {
               // legal-change flag (F2), set when an approved change may affect the contract
               'contractLegalFlag', 'contractLegalVerdict',
               // NDA negotiation: draft / agreed final version (gates signature), server-only
-              'negotiation'];
+              'negotiation',
+              // External portal (phase 4): who an Empresa document is shared with — /api/orgs/{id}/share only
+              'sharedWithEmails', 'sharedAt'];
     }
 
     match /documents/{docId} {
@@ -393,6 +395,10 @@ service cloud.firestore {
     match /import_jobs/{jobId} {
       allow read: if request.auth != null && (resource.data.userId == request.auth.uid || orgShared(resource.data));
     }
+
+    // org_externals/{id} (Empresa portal access: clients, partners, providers), document_comments/{id} and
+    // org_requests/{id} ("Pasar a Empresa"): server-only — catch-all deny. Externals read what is shared
+    // with them only through /api/shared/* (verified email + active external + share list).
 
     // integration_secrets/{uid}: encrypted OAuth tokens (Microsoft F1, DocuSign D4). Admin SDK only —
     // intentionally no client rule; covered by the catch-all deny below (tested).
