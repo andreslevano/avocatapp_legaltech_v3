@@ -299,3 +299,21 @@ Stripe prices to create (you, in Stripe, after each phase's review): Pack 30 ES 
 - `npm run lint`: **108 errors** in ~30 pre-existing files (including duplicates `* 2.tsx`).
 - `npm run test:node`: 412 passing (last run, `dev`).
 - `npm run test:rules`: **not runnable here** (JDK 17; needs 21).
+
+---
+
+## Phase 1 — status (branch `feat/empresa-p1-credits`, 30 Nov 2026)
+
+Done: engine (`src/lib/credits/{core,server,route,client,migration,report}.ts`), every billable entry point in §2 wired, rules + indexes, UI (balance, costs, sheet, 80 % banner — hidden unless `CREDITS_MODE=enforce` or `CREDITS_UI=on`), admin report `/admin/creditos`, migration dry-run script, security fix #14.
+
+Changes to this plan made while building it:
+- **#14 `/api/reclamacion-cantidades`** has no AI call (it stores the case before the legacy Stripe payment). It now requires the caller's token and only writes their own data; it is not charged (C1 stays phase 2).
+- **Fair-use overage is forgiven at the next period** (not repaid from the next grant): it's a tolerance, and simpler to explain. FAQ updated.
+- **Legal check** charges only when the model actually runs (NDAs with no applicable rules stay free).
+- **Extracción** charges 5 per document (each file is one analysis); the legacy Particular credit stays 1 per batch.
+- **Plan credits in phase 1 are lazy:** the first charge of each calendar month (UTC) creates that month's plan bucket from the catalogue, for Abogados (incl. Empresa tiers) with access, and Particular/Estudiante only with a paid v4 subscription. Phase 2 replaces this with grants from billing (anniversary periods, D2).
+- **Shadow mode writes the engine state** (buckets are spent, ledger `enforced:false`, `wouldBlock` recorded) so the numbers are realistic; Particular keeps paying the legacy credit. The migration therefore *sets* the non-plan buckets to the legacy balance instead of adding.
+- **Pilot users and admins** are never blocked (ledger records them).
+- **Lint:** `.eslintignore` excludes the local `* 2.*` copies and the disabled trees (nothing deleted — they're untracked local files); errors in files touched by phase 1 fixed. Full `npm run lint` still reports 92 pre-existing errors in untouched files.
+
+Before switching to `enforce` (your call, not part of phase 1): phase 2 grants (packs, renewals, legacy Autoservicio subscribers), run the migration, Pack 30 Stripe price.
