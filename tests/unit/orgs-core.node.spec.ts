@@ -1,0 +1,134 @@
+import { expect, test } from '@playwright/test';
+import {
+  canAccept, canBill, canChangeMember, canManage, canWrite, cleanCreditLimit, cleanDomains, extraSeatsFor, inviteExpiry, inviteState,
+  isOrgOwnerKey, labelFor, memberLimitCheck, orgIdFromKey, orgOwnerKey, ownerKeyOf, parseSpace, proposalTargets, seatCheck, seatLimit,
+  seatsUsed, spaceFields, tierDefaults, visibleTo, type Member,
+} from '@/lib/orgs/core';
+import { inviteEmail, joinRequestEmail } from '@/lib/orgs/emails';
+
+const m = (role: Member['role'], extra: Partial<Member> = {}): Member => ({ uid: `u_${role}`, role, scope: 'all', status: 'active', email: `${role}@acme.es`, ...extra });
+
+test('owner keys keep org data out of personal queries (and back)', () => {
+  expect(orgOwnerKey('acme123')).toBe('org:acme123');
+  expect(ownerKeyOf({ kind: 'personal' }, 'uid1')).toBe('uid1');
+  expect(ownerKeyOf({ kind: 'org', orgId: 'acme123' }, 'uid1')).toBe('org:acme123');
+  expect(isOrgOwnerKey('org:acme123')).toBe(true);
+  expect(isOrgOwnerKey('uid1')).toBe(false);
+  expect(orgIdFromKey('org:acme123')).toBe('acme123');
+  expect(spaceFields({ kind: 'personal' }, 'uid1')).toEqual({ userId: 'uid1' });
+  expect(spaceFields({ kind: 'org', orgId: 'acme123' }, 'uid1')).toEqual({ userId: 'org:acme123', orgId: 'acme123', createdBy: 'uid1' });
+});
+
+test('activeSpace parsing never trusts junk', () => {
+  expect(parseSpace({ kind: 'org', orgId: 'acme123' })).toEqual({ kind: 'org', orgId: 'acme123' });
+  expect(parseSpace({ kind: 'org', orgId: '../x' })).toEqual({ kind: 'personal' });
+  expect(parseSpace({ kind: 'org' })).toEqual({ kind: 'personal' });
+  expect(parseSpace(null)).toEqual({ kind: 'personal' });
+});
+
+test('roles: who writes, manages, bills; removed members do nothing', () => {
+  expect(canWrite(m('viewer'))).toBe(false);
+  expect(canWrite(m('editor'))).toBe(true);
+  expect(canManage(m('editor'))).toBe(false);
+  expect(canManage(m('admin'))).toBe(true);
+  expect(canBill(m('admin'))).toBe(false);
+  expect(canBill(m('owner'))).toBe(true);
+  expect(canWrite(m('owner', { status: 'removed' }))).toBe(false);
+  expect(canManage(m('admin', { status: 'invited' }))).toBe(false);
+});
+
+test('member changes: admins manage, nobody touches the owner or hands out ownership', () => {
+  expect(canChangeMember(m('admin'), m('editor'), { role: 'viewer' })).toEqual({ ok: true });
+  expect(canChangeMember(m('editor'), m('viewer'), { role: 'editor' })).toEqual({ ok: false, reason: 'forbidden' });
+  expect(canChangeMember(m('admin'), m('owner'), { role: 'viewer' })).toEqual({ ok: false, reason: 'owner_protected' });
+  expect(canChangeMember(m('owner'), m('editor'), { role: 'owner' })).toEqual({ ok: false, reason: 'owner_role' });
+  expect(canChangeMember(m('admin'), m('owner'), null)).toEqual({ ok: false, reason: 'owner_protected' });
+});
+
+test('scope "assigned" sees only assigned records; admins always see everything', () => {
+  const ana = m('editor', { uid: 'ana', scope: 'assigned' });
+  expect(visibleTo(ana, { assignees: ['ana', 'luis'] })).toBe(true);
+  expect(visibleTo(ana, { assignees: ['luis'] })).toBe(false);
+  expect(visibleTo(ana, {})).toBe(false);
+  expect(visibleTo(m('editor'), {})).toBe(true);
+  expect(visibleTo(m('admin', { scope: 'assigned' }), {})).toBe(true);
+  expect(visibleTo(m('editor', { status: 'removed' }), { assignees: ['u_editor'] })).toBe(false);
+});
+
+test('tier defaults come from the catalogue (D6, D3, externals)', () => {
+  expect(tierDefaults('EmpresaInicial')).toEqual({ seatsIncluded: 3, seatsMax: 6, externalsLimit: 25, signatureAllowance: 20 });
+  expect(tierDefaults('EmpresaNegocio')).toEqual({ seatsIncluded: 10, seatsMax: 20, externalsLimit: 250, signatureAllowance: 60 });
+  const medida = tierDefaults('EmpresaMedida');
+  expect(medida.seatsMax).toBeNull();
+  expect(medida.externalsLimit).toBeNull();
+});
+
+test('seats: included + extra; buy a seat up to the tier max, then Hablar con ventas', () => {
+  const ini = { seatsIncluded: 3, extraSeats: 0, seatsMax: 6 };
+  expect(seatLimit(ini)).toBe(3);
+  expect(seatsUsed([{ status: 'active' }, { status: 'removed' }, { status: 'invited' }], 1)).toBe(3);
+  expect(seatCheck(ini, 2)).toEqual({ ok: true, free: 1 });
+  expect(seatCheck(ini, 3)).toEqual({ ok: false, reason: 'buy_seat', limit: 3, max: 6 });
+  expect(seatCheck({ ...ini, extraSeats: 3 }, 6)).toEqual({ ok: false, reason: 'tier_max', limit: 6, max: 6 });
+  expect(seatCheck({ seatsIncluded: 25, extraSeats: 0, seatsMax: null }, 25)).toEqual({ ok: false, reason: 'buy_seat', limit: 25, max: null });
+  expect(extraSeatsFor(ini, 5)).toBe(2);
+  expect(extraSeatsFor(ini, 7)).toBeNull();
+  expect(extraSeatsFor(ini, 2)).toBe(0);
+});
+
+test('domains: public mail providers and junk are rejected; duplicates collapse', () => {
+  const r = cleanDomains(['Acme.es', '@acme.es', 'www.acme.com', 'gmail.com', 'Outlook.es', 'not a domain', '', 'sub.acme.es']);
+  expect(r.domains).toEqual(['acme.es', 'acme.com', 'sub.acme.es']);
+  expect(r.rejected).toEqual(['gmail.com', 'outlook.es', 'not a domain']);
+});
+
+test('domain proposal: verified email at an org domain, never public, never for members/dismissed', () => {
+  const orgs = [{ id: 'acme', domains: ['acme.es'] }, { id: 'beta', domains: ['beta.com'] }];
+  expect(proposalTargets({ email: 'ana@acme.es', emailVerified: true }, orgs, new Set()).map(o => o.id)).toEqual(['acme']);
+  expect(proposalTargets({ email: 'ana@acme.es', emailVerified: false }, orgs, new Set())).toEqual([]);
+  expect(proposalTargets({ email: 'ana@acme.es', emailVerified: true }, orgs, new Set(['acme']))).toEqual([]);
+  expect(proposalTargets({ email: 'ana@acme.es', emailVerified: true }, orgs, new Set(), new Set(['acme']))).toEqual([]);
+  // even if someone stored a public domain on an org, it is never proposed
+  expect(proposalTargets({ email: 'ana@gmail.com', emailVerified: true }, [{ id: 'x', domains: ['gmail.com'] }], new Set())).toEqual([]);
+});
+
+test('invite lifecycle: pending → accepted / revoked / expired; consent needs the same verified email', () => {
+  const now = Date.parse('2026-12-01T10:00:00Z');
+  const inv = { email: 'Ana@Acme.es', expiresAt: inviteExpiry(now), acceptedAt: null, revokedAt: null };
+  expect(inviteState(inv, now)).toBe('pending');
+  expect(inviteState(inv, inviteExpiry(now))).toBe('expired');
+  expect(inviteState({ ...inv, acceptedAt: now }, now)).toBe('accepted');
+  expect(inviteState({ ...inv, revokedAt: now }, now)).toBe('revoked');
+  expect(canAccept(inv, { email: 'ana@acme.es', emailVerified: true }, now)).toEqual({ ok: true });
+  expect(canAccept(inv, { email: 'luis@acme.es', emailVerified: true }, now)).toEqual({ ok: false, reason: 'email_mismatch' });
+  expect(canAccept(inv, { email: 'ana@acme.es', emailVerified: false }, now)).toEqual({ ok: false, reason: 'unverified' });
+  expect(canAccept({ ...inv, revokedAt: now }, { email: 'ana@acme.es', emailVerified: true }, now)).toEqual({ ok: false, reason: 'revoked' });
+  expect(canAccept(inv, { email: 'ana@acme.es', emailVerified: true }, inviteExpiry(now) + 1)).toEqual({ ok: false, reason: 'expired' });
+  expect(canAccept(null, { email: 'ana@acme.es', emailVerified: true }, now)).toEqual({ ok: false, reason: 'not_found' });
+});
+
+test('pooled credits: optional per-member monthly limit', () => {
+  expect(memberLimitCheck(null, 999, 5)).toEqual({ ok: true, remaining: null });
+  expect(memberLimitCheck(100, 95, 5)).toEqual({ ok: true, remaining: 5 });
+  expect(memberLimitCheck(100, 96, 5)).toEqual({ ok: false, remaining: 4 });
+  expect(memberLimitCheck(0, 0, 1)).toEqual({ ok: false, remaining: 0 });
+  expect(cleanCreditLimit('')).toBeNull();
+  expect(cleanCreditLimit('250')).toBe(250);
+  expect(cleanCreditLimit(-1)).toBeUndefined();
+  expect(cleanCreditLimit(undefined)).toBeUndefined();
+});
+
+test('custom labels for Clientes / Partners / Proveedores', () => {
+  expect(labelFor({ labels: { clients: 'Pacientes' } }, 'clients')).toBe('Pacientes');
+  expect(labelFor({ labels: {} }, 'providers')).toBe('Proveedores');
+  expect(labelFor(null, 'partners')).toBe('Partners');
+});
+
+test('emails are escaped and say what happens to the personal space', () => {
+  const e = inviteEmail({ inviterName: 'Ana <script>', orgName: 'Acme & Co', role: 'editor', link: 'https://avocatapp.com/empresa/invitacion/x', days: 14 });
+  expect(e.subject).toBe('Ana <script> te invita a Acme & Co en Avocat');
+  expect(e.html).not.toContain('<script>');
+  expect(e.html).toContain('Acme &amp; Co');
+  expect(e.text).toContain('tu espacio personal no cambia');
+  expect(joinRequestEmail({ requester: 'luis@acme.es', orgName: 'Acme', link: 'x' }).html).toContain('Nadie entra sin que un administrador lo apruebe');
+});
