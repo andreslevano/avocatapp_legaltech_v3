@@ -123,7 +123,8 @@ test.describe('availability, CTA and country', () => {
     expect(ctaFor('abogado', 'ES', 'annual', a)).toMatchObject({ kind: 'checkout', href: '/signup?plan=abogado&pais=es&periodo=mensual' });
     expect(ctaFor('particular', 'ES', 'annual', a).kind).toBe('waitlist');
     expect(ctaFor('abogado', 'CL', 'monthly', a)).toMatchObject({ kind: 'waitlist', label: 'Avísame cuando esté disponible' });
-    expect(ctaFor('empresa-inicial', 'ES', 'monthly', a)).toMatchObject({ kind: 'contact', label: 'Solicitar demo' });
+    expect(ctaFor('empresa-inicial', 'ES', 'monthly', a)).toMatchObject({ kind: 'request', label: 'Solicitar Empresa', href: '/empresa/nueva?plan=empresa-inicial' });
+    expect(ctaFor('empresa-inicial', 'CL', 'monthly', a)).toMatchObject({ kind: 'contact', label: 'Solicitar demo' });
     expect(ctaFor('empresa-medida', 'ES', 'monthly', a)).toMatchObject({ kind: 'contact', label: 'Hablar con ventas' });
   });
 

@@ -286,6 +286,17 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
           </Link>
         )}
 
+        {!org && userDoc.plan !== 'Estudiantes' && (
+          <Link
+            href="/empresa/nueva"
+            onClick={onClose}
+            className="flex items-center gap-3 px-3 py-2 rounded-lg text-caption font-sans text-text hover:text-text-heading hover:bg-surface-muted transition-colors"
+          >
+            <Building2 size={16} aria-hidden className="flex-shrink-0" />
+            Pasar a Empresa
+          </Link>
+        )}
+
         {!org && userDoc.plan === 'Estudiantes' && (
           <Link
             href="/verificacion-estudiante"
@@ -331,6 +342,17 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
           >
             <Coins size={16} aria-hidden className="flex-shrink-0" />
             Consumo de créditos <span className="ml-auto text-label uppercase tracking-widest text-text-muted">Admin</span>
+          </Link>
+        )}
+
+        {(userDoc as unknown as { isAdmin?: boolean }).isAdmin === true && (
+          <Link
+            href="/admin/empresas"
+            onClick={onClose}
+            className="flex items-center gap-3 px-3 py-2 rounded-lg text-caption font-sans text-text hover:text-text-heading hover:bg-surface-muted transition-colors"
+          >
+            <Building2 size={16} aria-hidden className="flex-shrink-0" />
+            Empresas <span className="ml-auto text-label uppercase tracking-widest text-text-muted">Admin</span>
           </Link>
         )}
 

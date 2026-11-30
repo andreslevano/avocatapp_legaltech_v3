@@ -708,7 +708,7 @@ export function availabilityFrom(env: Record<string, string | undefined>): Avail
   return { plans, pack, signatureLive: env.SIGNATURE_PROVIDER_LIVE === 'true' };
 }
 
-export type CtaKind = 'checkout' | 'waitlist' | 'contact';
+export type CtaKind = 'checkout' | 'waitlist' | 'contact' | 'request';
 export interface Cta { kind: CtaKind; label: string; href: string }
 
 /**
@@ -725,6 +725,8 @@ export function ctaFor(planId: PricingPlanId, country: CountryCode, interval: In
     const label = plan.trialDays ? `Probar ${plan.trialDays} días gratis` : plan.profile === 'empresa' ? 'Contratar' : 'Empezar';
     return { kind: 'checkout', label, href: `/signup?plan=${planId}&pais=${country.toLowerCase()}&periodo=${interval === 'monthly' ? 'mensual' : 'anual'}` };
   }
+  // Spain: Empresa is requested in the app and approved by Avocat (D9, until self-service checkout).
+  if (plan.profile === 'empresa' && country === 'ES') return { kind: 'request', label: 'Solicitar Empresa', href: `/empresa/nueva?plan=${planId}` };
   if (plan.profile === 'empresa') return contact('Solicitar demo');
   return { kind: 'waitlist', label: 'Avísame cuando esté disponible', href: `#avisame-${planId}` };
 }

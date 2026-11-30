@@ -26,7 +26,8 @@ import { isPilotUser } from '@/lib/pilot-users';
 import { orgAccessFor } from '@/lib/orgs/core';
 import { SpaceProvider, useOrgSpaceState } from '@/contexts/SpaceContext';
 import OrgBlockedNotice from '@/components/orgs/OrgBlockedNotice';
-import { takePendingInvite } from '@/lib/orgs/pending-invite';
+import OrgJoinBanner from '@/components/orgs/OrgJoinBanner';
+import { takePendingInvite, takeReturn } from '@/lib/orgs/pending-invite';
 
 const LAWYER_ONLY_PATHS = ['/panel', '/cases'];
 
@@ -83,7 +84,9 @@ export default function AppShellClient({ children }: AppShellClientProps) {
   useEffect(() => {
     if (!rawDoc) return;
     const t = takePendingInvite();
-    if (t) router.push(`/empresa/invitacion/${t}`);
+    if (t) { router.push(`/empresa/invitacion/${t}`); return; }
+    const back = takeReturn();
+    if (back) router.push(back);
   }, [rawDoc, router]);
 
   // Active space (phase 3): personal, or an Empresa where the membership is active.
@@ -164,6 +167,7 @@ export default function AppShellClient({ children }: AppShellClientProps) {
               <PreviewVerifyBanner />
               <PaymentGraceBanner userDoc={userDoc} />
               <FairUseBanner user={user} />
+              <OrgJoinBanner />
               {/* Switching space remounts the page, so it loads the new space's data. */}
               {orgBlocked
                 ? <OrgBlockedNotice orgName={orgSpace.org!.name} />

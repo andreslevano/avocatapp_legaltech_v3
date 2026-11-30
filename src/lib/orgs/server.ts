@@ -316,9 +316,13 @@ export async function acceptInvite(token: string, who: { uid: string; email?: st
 // ── Domain proposals (D10: propose-only; the admin approves) ─────────────────
 
 /** Organisations whose domain matches the caller's verified email, with the caller's request state. */
+/**
+ * Organisations whose domain matches the caller's email. Unverified emails see the match too (sign-up
+ * shows "verify your email to join"), but only a verified email can ask to join (answerProposal).
+ */
 export async function proposalsFor(who: { uid: string; email?: string | null; emailVerified: boolean }) {
   const d = domainOf(who.email);
-  if (!who.emailVerified || !d || isPublicDomain(d)) return [];
+  if (!d || isPublicDomain(d)) return [];
   const [match, mine, u] = await Promise.all([
     orgs().where('domains', 'array-contains', d).limit(5).get(),
     proposals().where('uid', '==', who.uid).get(),
@@ -330,14 +334,15 @@ export async function proposalsFor(who: { uid: string; email?: string | null; em
   await Promise.all(match.docs.map(async o => { const m = await members(o.id).doc(who.uid).get(); if (m.exists) removed.add(o.id); }));
   const byOrg = new Map(mine.docs.map(p => [String(p.get('orgId')), String(p.get('status'))]));
   const dismissed = new Set([...byOrg].filter(([, s]) => s === 'dismissed' || s === 'declined').map(([k]) => k));
-  const targets = proposalTargets(who, match.docs.map(o => ({ id: o.id, domains: (o.get('domains') as string[]) ?? [], name: String(o.get('name')) })), new Set([...orgIds, ...removed]), dismissed);
-  return targets.map(t => ({ orgId: t.id, orgName: t.name, requested: byOrg.get(t.id) === 'pending' }));
+  const targets = proposalTargets({ ...who, emailVerified: true }, match.docs.map(o => ({ id: o.id, domains: (o.get('domains') as string[]) ?? [], name: String(o.get('name')) })), new Set([...orgIds, ...removed]), dismissed);
+  return targets.map(t => ({ orgId: t.id, orgName: t.name, requested: byOrg.get(t.id) === 'pending', needsVerification: !who.emailVerified }));
 }
 
 /** The user asks to join (or says "no, gracias"). Never creates a membership by itself. */
 export async function answerProposal(who: { uid: string; email?: string | null; emailVerified: boolean; name?: string | null }, orgId: string, action: 'request' | 'dismiss') {
   const eligible = (await proposalsFor(who)).find(p => p.orgId === orgId);
   if (!eligible) throw new OrgError('not_eligible', 'No puedes unirte a esta empresa con tu email.', 403);
+  if (action === 'request' && !who.emailVerified) throw new OrgError('unverified', 'Verifica tu email antes de pedir unirte a la empresa.', 403);
   const ref = proposals().doc(`${orgId}_${who.uid}`);
   await ref.set({
     orgId, uid: who.uid, email: (who.email ?? '').toLowerCase(), name: who.name ?? null,
@@ -372,7 +377,11 @@ export async function decideProposal(orgId: string, actorUid: string, uid: strin
     // The domain must still be one of the organisation's (an admin may have removed it meanwhile).
     if (approve && !org.domains.includes(domainOf(p.get('email')))) throw new OrgError('domain_changed', 'El dominio de este email ya no es de la empresa.', 409);
     tx.update(ref, { status: approve ? 'approved' : 'declined', decidedBy: actorUid, decidedAt: FieldValue.serverTimestamp() });
-    if (approve) addMembershipTx(tx, orgId, uid, { role, scope, email: String(p.get('email')), name: p.get('name') ?? null, invitedBy: actorUid, via: 'domain' });
+    if (approve) {
+      addMembershipTx(tx, orgId, uid, { role, scope, email: String(p.get('email')), name: p.get('name') ?? null, invitedBy: actorUid, via: 'domain' });
+      // They asked to join to work there: open the org space on their next visit.
+      tx.set(users().doc(uid), { activeSpace: { kind: 'org', orgId } }, { merge: true });
+    }
   });
 }
 

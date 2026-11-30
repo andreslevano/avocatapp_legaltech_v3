@@ -17,6 +17,7 @@ import {
 } from '@/lib/pricing';
 import AccountReactivationModal from '@/components/AccountReactivationModal';
 import PlanCards from '@/components/auth/PlanCards';
+import { peekPendingInvite } from '@/lib/orgs/pending-invite';
 import BillingToggle from '@/components/pricing/BillingToggle';
 import { Button } from '@/components/ui/Button';
 import GoogleIcon from '@/components/brand/GoogleIcon';
@@ -56,6 +57,8 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
   const [isFirebaseReady, setIsFirebaseReady] = useState(false);
   const [showReactivation, setShowReactivation] = useState(false);
   const [reactivationUser, setReactivationUser] = useState<{ uid: string; email: string } | null>(null);
+  // "Me uno a mi empresa": no personal plan, no checkout — the company pays its space (phase 3).
+  const [joinMode, setJoinMode] = useState(false);
   const router = useRouter();
 
   useEffect(() => {
@@ -70,6 +73,7 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
     if (mapped && mapped !== 'empresa-medida') setForm(prev => ({ ...prev, plan: mapped }));
     if (mapped === 'empresa-medida') window.location.replace('/contacto?motivo=empresa&plan=empresa-medida');
     if (params.get('periodo') === 'anual') setInterval('annual');
+    if (params.get('empresa') === 'unirme' || peekPendingInvite()) setJoinMode(true);
     const cookie = document.cookie.split('; ').find(c => c.startsWith(`${COUNTRY_COOKIE}=`))?.split('=')[1];
     if (params.get('pais') || cookie) setPricingCountry(resolveCountryFrom({ param: params.get('pais'), cookie }));
   }, []);
@@ -84,7 +88,11 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
     setForm(prev => ({ ...prev, [field]: e.target.value }));
     if (field === 'country' && PRICING_COUNTRY[e.target.value]) setPricingCountry(PRICING_COUNTRY[e.target.value]);
   };
-  const stored = form.plan ? planById(form.plan).stored : undefined;
+  // Empresa in Spain without self-service checkout: the account starts as Particular (free) and the
+  // company is requested from /empresa/nueva (Avocat approves). Joining a company: Particular too.
+  const chosen = form.plan ? planById(form.plan) : null;
+  const empresaRequest = !joinMode && chosen?.profile === 'empresa' && pricingCountry === 'ES' && !availability?.plans?.ES?.[chosen.id]?.[interval];
+  const stored = joinMode || empresaRequest ? 'Autoservicio' as const : chosen ? chosen.stored : undefined;
 
   const handleGoogleSignup = async () => {
     setError('');
@@ -125,7 +133,7 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!isFirebaseReady) return setError('Firebase no está listo. Recarga la página.');
-    if (!form.plan) return setError('Selecciona un plan para continuar.');
+    if (!form.plan && !joinMode) return setError('Selecciona un plan para continuar.');
     if (form.password !== form.confirmPassword) return setError('Las contraseñas no coinciden.');
     if (form.password.length < 6) return setError('La contraseña debe tener al menos 6 caracteres.');
 
@@ -176,6 +184,22 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
         const token = await user.getIdToken();
         // Welcome credits (D1): granted once, server-side (users can't write credits).
         fetch('/api/creditos/bienvenida', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => {});
+
+        // Joining a company: straight to the invite (or the domain request), no checkout.
+        if (joinMode) {
+          const invite = peekPendingInvite();
+          router.push(invite ? `/empresa/invitacion/${invite}` : '/empresa/unirme');
+          return;
+        }
+        if (empresaRequest && plan) { router.push(`/empresa/nueva?plan=${plan.id}`); return; }
+        // Their email domain belongs to a company in Avocat: offer to join it before paying a personal plan.
+        if (!pilot && plan) {
+          const me = await fetch('/api/orgs/me', { headers: { Authorization: `Bearer ${token}` } }).then(r => (r.ok ? r.json() : null)).catch(() => null) as { proposals?: unknown[] } | null;
+          if (me?.proposals?.length) {
+            router.push(`/empresa/unirme?plan=${plan.id}&pais=${pricingCountry.toLowerCase()}&periodo=${interval === 'monthly' ? 'mensual' : 'anual'}`);
+            return;
+          }
+        }
 
         // Checkout (D7): price id resolved on the server from env; Particular no longer opens the
         // legacy Autoservicio subscription (old price).
@@ -256,10 +280,24 @@ export default function SignupForm({ availability, initialCountry = 'ES' }: Sign
           </div>
         )}
 
-        {/* Plan selection */}
-        <div className="flex justify-center"><BillingToggle value={interval} onChange={setInterval} /></div>
-        <PlanCards selected={form.plan} onChange={plan => setForm(prev => ({ ...prev, plan }))}
-          country={pricingCountry} interval={interval} availability={availability} />
+        {/* Plan selection — or joining a company (no personal plan, no payment) */}
+        {joinMode ? (
+          <div className="rounded-lg border border-accent-border bg-accent-subtle px-4 py-3 space-y-1">
+            <p className="text-small font-medium text-text-heading">Te unes a tu empresa</p>
+            <p className="text-small text-text-muted">No eliges plan ni pagas: el uso en el espacio de la empresa lo paga la empresa. Crea tu cuenta con tu email de trabajo.</p>
+            <button type="button" onClick={() => setJoinMode(false)} className="text-small text-accent-text underline">Prefiero elegir un plan personal</button>
+          </div>
+        ) : (
+          <>
+            <div className="flex justify-center"><BillingToggle value={interval} onChange={setInterval} /></div>
+            <PlanCards selected={form.plan} onChange={plan => setForm(prev => ({ ...prev, plan }))}
+              country={pricingCountry} interval={interval} availability={availability} />
+            <p className="text-small text-text-muted text-center">
+              ¿Tu empresa ya usa Avocat? <button type="button" onClick={() => setJoinMode(true)} className="text-accent-text underline">Únete sin elegir plan</button>
+            </p>
+            {empresaRequest && <p className="text-small text-text-muted">Crearemos tu cuenta y después nos pides la empresa: la activamos y te avisamos por email.</p>}
+          </>
+        )}
 
         {/* Name row */}
         <div className="grid grid-cols-2 gap-3">

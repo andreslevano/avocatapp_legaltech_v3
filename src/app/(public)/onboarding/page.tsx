@@ -51,7 +51,7 @@ function OnboardingContent() {
 
   if (!user) return null;
 
-  return <OnboardingStep uid={user.uid} displayName={displayName} />;
+  return <OnboardingStep uid={user.uid} displayName={displayName} changingPlan={isChangingPlan} />;
 }
 
 export default function OnboardingPage() {
