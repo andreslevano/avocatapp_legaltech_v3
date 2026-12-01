@@ -134,7 +134,9 @@ function NewOrgContent() {
             <p className="text-caption text-text-muted">
               {usableDomain
                 ? <>Quien entre con un email <strong>@{domain}</strong> podrá pedir unirse; tú lo apruebas. También podrás invitar por email.</>
-                : 'Tu email es de un proveedor público o no está verificado: invitarás a tu equipo por email.'}
+                : domain && !isPublicDomain(domain)
+                  ? <>Comprobaremos que <strong>@{domain}</strong> es de tu empresa al activarla; así tu equipo podrá pedir unirse. También podrás invitar por email.</>
+                  : 'Tu email es de un proveedor público: invitarás a tu equipo por email.'}
             </p>
             <div><label htmlFor="o-note" className={LABEL}>Algo que debamos saber</label><textarea id="o-note" rows={3} value={form.note} onChange={set('note')} className={`${INPUT} h-auto py-2`} /></div>
             {personalSub && (

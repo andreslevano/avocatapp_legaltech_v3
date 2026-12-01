@@ -10,8 +10,8 @@ import { useAppAuth } from '@/contexts/AppAuthContext';
 import { TIER_PLAN, tierDefaults, type OrgTier } from '@/lib/orgs/core';
 import { planById } from '@/lib/pricing';
 
-interface Req { id: string; name: string; legalName: string; taxId: string; planTier: OrgTier; members: number; note: string; domain: string | null; email: string; requesterName: string | null; createdAt: number | null }
-interface OrgRow { id: string; name: string; planTier: OrgTier; seatsIncluded: number; extraSeats: number; domains: string[]; billingStatus: string | null; billingSource: string | null }
+interface Req { id: string; name: string; legalName: string; taxId: string; planTier: OrgTier; members: number; note: string; domain: string | null; suggestedDomain: string | null; emailVerified: boolean; email: string; requesterName: string | null; createdAt: number | null }
+interface OrgRow { id: string; name: string; planTier: OrgTier; seatsIncluded: number; extraSeats: number; domains: string[]; verifiedDomains: string[]; billingStatus: string | null; billingSource: string | null }
 
 const INPUT = 'bg-bg border border-border-strong rounded-md px-2.5 py-1.5 text-body-sm text-text';
 const TIERS: OrgTier[] = ['EmpresaInicial', 'EmpresaNegocio', 'EmpresaMedida'];
@@ -64,12 +64,7 @@ export default function AdminOrgsPage() {
           <h2 id="orgs-h" className="text-h4 text-text-heading">Empresas</h2>
           {orgs?.length === 0 && <p className="text-body-sm text-text-muted">Aún no hay empresas.</p>}
           <ul className="divide-y divide-border bg-surface border border-border rounded-lg">
-            {orgs?.map(o => (
-              <li key={o.id} className="px-4 py-2 flex flex-wrap gap-x-3 text-body-sm">
-                <span className="text-text font-medium">{o.name}</span>
-                <span className="text-text-muted">{planById(TIER_PLAN[o.planTier]).name} · {o.seatsIncluded + (o.extraSeats ?? 0)} usuarios · {o.domains.join(', ') || 'sin dominio'} · {o.billingStatus ?? '—'}{o.billingSource === 'manual' ? ' (manual)' : ''}</span>
-              </li>
-            ))}
+            {orgs?.map(o => <OrgItem key={o.id} o={o} headers={headers} onSaved={async m => { setNotice(m); await load(); }} onError={setError} />)}
           </ul>
         </section>
       </div>
@@ -81,14 +76,18 @@ function RequestCard({ r, busy, onDecide }: { r: Req; busy: string; onDecide: (r
   const [tier, setTier] = useState<OrgTier>(r.planTier);
   const d = tierDefaults(tier);
   const [extra, setExtra] = useState(String(Math.max(0, Math.min(r.members, d.seatsMax ?? r.members) - d.seatsIncluded)));
-  const [mfw, setMfw] = useState(r.domain === 'mobilityforwork.es');
+  const [domain, setDomain] = useState(r.suggestedDomain ?? '');
+  const [mfw, setMfw] = useState((r.suggestedDomain ?? '') === 'mobilityforwork.es');
   const [credits, setCredits] = useState('');
   const [note, setNote] = useState('');
   return (
     <div className="bg-surface border border-border rounded-lg p-4 space-y-3">
       <div>
         <p className="text-body-sm font-medium text-text-heading">{r.name} <span className="text-text-muted font-normal">· {r.legalName} · {r.taxId}</span></p>
-        <p className="text-caption text-text-muted">{r.requesterName ? `${r.requesterName} · ` : ''}{r.email} · {r.members} personas · dominio {r.domain ?? '—'}</p>
+        <p className="text-caption text-text-muted">{r.requesterName ? `${r.requesterName} · ` : ''}{r.email} · {r.members} personas</p>
+        {!r.emailVerified && (
+          <p className="text-caption text-warning-text mt-1">Email no verificado: comprueba que la persona es de esta empresa antes de confirmar el dominio.</p>
+        )}
         {r.note && <p className="text-caption text-text mt-1">{r.note}</p>}
       </div>
       <div className="flex flex-wrap items-end gap-3">
@@ -107,6 +106,9 @@ function RequestCard({ r, busy, onDecide }: { r: Req; busy: string; onDecide: (r
             <input type="number" min={0} value={credits} onChange={e => setCredits(e.target.value)} className={`${INPUT} block mt-1 w-32`} />
           </label>
         )}
+        <label className="text-caption text-text-muted">Dominio de email de la empresa
+          <input value={domain} onChange={e => { setDomain(e.target.value); if (e.target.value.trim().toLowerCase() === 'mobilityforwork.es') setMfw(true); }} placeholder="sin dominio" className={`${INPUT} block mt-1 w-56`} />
+        </label>
         <label className="flex items-center gap-2 text-caption text-text">
           <input type="checkbox" checked={mfw} onChange={e => setMfw(e.target.checked)} /> Plantillas MOBIFORWORK (NDA y contrato de servicios)
         </label>
@@ -116,9 +118,44 @@ function RequestCard({ r, busy, onDecide }: { r: Req; busy: string; onDecide: (r
         <Button variant="secondary" size="sm" loading={busy === r.id + 'false'} onClick={() => onDecide(r, false, { note })}>Rechazar</Button>
         <Button size="sm" loading={busy === r.id + 'true'} onClick={() => onDecide(r, true, {
           planTier: tier, extraSeats: tier === 'EmpresaMedida' ? 0 : Number(extra) || 0, templates: mfw ? 'mobilityforwork' : undefined,
-          monthlyCredits: tier === 'EmpresaMedida' ? Number(credits) || null : undefined, note,
+          monthlyCredits: tier === 'EmpresaMedida' ? Number(credits) || null : undefined, note, domain: domain.trim(),
         })}>Crear empresa</Button>
       </div>
     </div>
+  );
+}
+
+function OrgItem({ o, headers, onSaved, onError }: { o: OrgRow; headers: () => Promise<Record<string, string>>; onSaved: (m: string) => Promise<void>; onError: (m: string) => void }) {
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState((o.verifiedDomains.length ? o.verifiedDomains : o.domains).join(', '));
+  const [busy, setBusy] = useState(false);
+  const save = async () => {
+    setBusy(true);
+    try {
+      const res = await fetch('/api/admin/orgs', { method: 'PATCH', headers: await headers(), body: JSON.stringify({ orgId: o.id, domains: value.split(',').map(x => x.trim()).filter(Boolean) }) });
+      const d = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(d.error ?? 'No se pudo guardar.');
+      setEditing(false);
+      await onSaved(`Dominios de ${o.name} actualizados.`);
+    } catch (e) { onError((e as Error).message); } finally { setBusy(false); }
+  };
+  const shown = o.verifiedDomains.length ? o.verifiedDomains : o.domains;
+  return (
+    <li className="px-4 py-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-body-sm">
+      <span className="text-text font-medium">{o.name}</span>
+      <span className="text-text-muted flex-1 min-w-48">{planById(TIER_PLAN[o.planTier]).name} · {o.seatsIncluded + (o.extraSeats ?? 0)} usuarios · {o.billingStatus ?? '—'}{o.billingSource === 'manual' ? ' (manual)' : ''}</span>
+      {editing ? (
+        <span className="flex items-center gap-2">
+          <input aria-label={`Dominios de ${o.name}`} value={value} onChange={e => setValue(e.target.value)} placeholder="empresa.es" className={`${INPUT} w-56`} />
+          <Button size="sm" loading={busy} onClick={save}>Guardar</Button>
+          <Button size="sm" variant="ghost" onClick={() => setEditing(false)}>Cancelar</Button>
+        </span>
+      ) : (
+        <span className="flex items-center gap-2">
+          <span className="text-text-muted">{shown.join(', ') || 'sin dominio'}{shown.length && !o.verifiedDomains.length ? ' (sin verificar)' : ''}</span>
+          <Button size="sm" variant="ghost" onClick={() => setEditing(true)}>Dominio</Button>
+        </span>
+      )}
+    </li>
   );
 }

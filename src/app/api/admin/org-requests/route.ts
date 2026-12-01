@@ -20,6 +20,6 @@ export async function POST(req: NextRequest) {
   try {
     const b = await jsonBody(req);
     if (typeof b.id !== 'string' || !/^[A-Za-z0-9]{10,40}$/.test(b.id)) return NextResponse.json({ error: 'Petición no válida.' }, { status: 400 });
-    return NextResponse.json(await decideOrgRequest(b.id, uid, { approve: b.approve === true, planTier: b.planTier, extraSeats: b.extraSeats, templates: b.templates, monthlyCredits: b.monthlyCredits, note: b.note }));
+    return NextResponse.json(await decideOrgRequest(b.id, uid, { approve: b.approve === true, planTier: b.planTier, extraSeats: b.extraSeats, templates: b.templates, monthlyCredits: b.monthlyCredits, note: b.note, domain: b.domain }));
   } catch (e) { return orgErrorResponse(e); }
 }

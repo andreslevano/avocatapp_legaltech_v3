@@ -7,7 +7,8 @@ import { db } from '@/lib/firebase-admin';
 import { emailConfigured, sendEmail } from '@/lib/email';
 import { esc, layout } from '@/lib/data-requests/emails';
 import { planById } from '@/lib/pricing';
-import { extraSeatsFor, tierDefaults, TIER_PLAN, type OrgTier } from './core';
+import { authAdmin } from '@/lib/firebase-admin';
+import { cleanDomains, domainOf, extraSeatsFor, isPublicDomain, tierDefaults, TIER_PLAN, type OrgTier } from './core';
 import { OrgError, provisionOrg } from './server';
 import type { OrgRequestInput } from './request-core';
 
@@ -55,16 +56,27 @@ export async function createOrgRequest(who: { uid: string; email?: string | null
   return (await latestRequestFor(who.uid))!;
 }
 
-export async function pendingRequests(): Promise<OrgRequestView[]> {
+/** The org domain Avocat proposes: the owner's email domain (never a public mailbox). */
+export const suggestedDomain = (email: string) => { const d = domainOf(email); return d && !isPublicDomain(d) ? d : null; };
+
+/**
+ * Pending requests, with the domain to propose (from the requester's email, verified or not) and whether
+ * that email is verified right now — the admin's approval stands in for the verification when it isn't.
+ */
+export async function pendingRequests(): Promise<(OrgRequestView & { suggestedDomain: string | null; emailVerified: boolean })[]> {
   const s = await requests().where('status', '==', 'pending').get();
-  return s.docs.map(d => view(d.id, d.data())).sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+  const rows = s.docs.map(d => ({ ...view(d.id, d.data()), uid: String(d.get('uid')) })).sort((a, b) => (a.createdAt ?? 0) - (b.createdAt ?? 0));
+  return Promise.all(rows.map(async ({ uid, ...r }) => {
+    const u = await authAdmin().getUser(uid).catch(() => null);
+    return { ...r, suggestedDomain: r.domain ?? suggestedDomain(r.email), emailVerified: u?.emailVerified === true };
+  }));
 }
 
 /**
  * Avocat admin decision. Approve → org provisioned (manual billing, owner = requester, their domain,
  * extra seats for the people they declared up to the tier max), org space opened for them.
  */
-export async function decideOrgRequest(id: string, adminUid: string, d: { approve: boolean; planTier?: unknown; extraSeats?: unknown; templates?: unknown; monthlyCredits?: unknown; note?: unknown }) {
+export async function decideOrgRequest(id: string, adminUid: string, d: { approve: boolean; planTier?: unknown; extraSeats?: unknown; templates?: unknown; monthlyCredits?: unknown; note?: unknown; domain?: unknown }) {
   const ref = requests().doc(id);
   const snap = await ref.get();
   if (!snap.exists || snap.get('status') !== 'pending') throw new OrgError('not_found', 'Esta solicitud ya no está pendiente.', 404);
@@ -79,9 +91,13 @@ export async function decideOrgRequest(id: string, adminUid: string, d: { approv
   const defaults = tierDefaults(planTier);
   const wanted = extraSeatsFor(defaults, Math.min(r.members, defaults.seatsMax ?? r.members)) ?? 0;
   const extraSeats = d.extraSeats !== undefined && Number.isFinite(Number(d.extraSeats)) ? Math.max(0, Math.floor(Number(d.extraSeats))) : wanted;
+  // The domain: what the Avocat admin confirmed (default: the owner's email domain). '' = none.
+  const typed = typeof d.domain === 'string' ? d.domain : (r.domain ?? suggestedDomain(r.email) ?? '');
+  const { domains, rejected } = cleanDomains(typed.trim() ? [typed] : []);
+  if (rejected.length) throw new OrgError('invalid_domain', `Dominio no válido o público: ${rejected.join(', ')}`);
   const p = await provisionOrg({
     name: r.name, legalName: r.legalName, taxId: r.taxId, country: 'ES', planTier, ownerEmail: r.email,
-    domains: r.domain ? [r.domain] : [], extraSeats,
+    domains, extraSeats,
     monthlyCredits: planTier === 'EmpresaMedida' && Number(d.monthlyCredits) > 0 ? Math.floor(Number(d.monthlyCredits)) : null,
     templates: d.templates === 'mobilityforwork' ? { nda: 'mobilityforwork' } : undefined,
   }, adminUid);

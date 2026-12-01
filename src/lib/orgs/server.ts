@@ -487,3 +487,14 @@ export async function domainDirectory(orgId: string, actorUid: string) {
   const people = directoryCandidates(accounts, verified, exclude, invited).slice(0, 200).map(a => ({ email: a.email, name: a.name }));
   return { domains: verified, people };
 }
+
+/** Avocat admin: the org's email domains, confirmed by Avocat (proposals + member directory use them). */
+export async function setVerifiedDomains(orgId: string, list: unknown) {
+  if (!isValidOrgId(orgId)) throw new OrgError('not_found', 'Empresa no encontrada.', 404);
+  const { domains, rejected } = cleanDomains(list);
+  if (rejected.length) throw new OrgError('invalid_domain', `Dominios no válidos o públicos: ${rejected.join(', ')}`);
+  const ref = orgs().doc(orgId);
+  if (!(await ref.get()).exists) throw new OrgError('not_found', 'Empresa no encontrada.', 404);
+  await ref.update({ domains: domains.slice(0, 10), verifiedDomains: domains.slice(0, 10), updatedAt: FieldValue.serverTimestamp() });
+  return domains.slice(0, 10);
+}
