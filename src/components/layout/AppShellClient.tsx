@@ -27,6 +27,7 @@ import { orgAccessFor } from '@/lib/orgs/core';
 import { SpaceProvider, useOrgSpaceState } from '@/contexts/SpaceContext';
 import OrgBlockedNotice from '@/components/orgs/OrgBlockedNotice';
 import OrgJoinBanner from '@/components/orgs/OrgJoinBanner';
+import BringWorkBanner from '@/components/orgs/BringWorkBanner';
 import { takePendingInvite, takeReturn } from '@/lib/orgs/pending-invite';
 
 const LAWYER_ONLY_PATHS = ['/panel', '/cases'];
@@ -168,6 +169,7 @@ export default function AppShellClient({ children }: AppShellClientProps) {
               <PaymentGraceBanner userDoc={userDoc} />
               <FairUseBanner user={user} />
               <OrgJoinBanner />
+              {!orgBlocked && <BringWorkBanner />}
               {/* Switching space remounts the page, so it loads the new space's data. */}
               {orgBlocked
                 ? <OrgBlockedNotice orgName={orgSpace.org!.name} />

@@ -10,7 +10,7 @@ import { auth, db } from '@/lib/firebase';
 import type { UserPlan } from '@/lib/auth';
 import { useAppAuth } from '@/contexts/AppAuthContext';
 import { canUseContracts } from '@/lib/contracts/config';
-import { Building2, Coins, GraduationCap, Share2, Users, X } from 'lucide-react';
+import { Building2, Coins, FolderInput, GraduationCap, Share2, Users, X } from 'lucide-react';
 import ThemeSwitch from '@/components/settings/ThemeSwitch';
 import CreditBalance from '@/components/credits/CreditBalance';
 import SpaceSwitcher from '@/components/orgs/SpaceSwitcher';
@@ -283,6 +283,17 @@ export default function UserProfilePanel({ open, onClose, anchorRect }: UserProf
           >
             <Share2 size={16} aria-hidden className="flex-shrink-0" />
             Externos: clientes, partners y proveedores
+          </Link>
+        )}
+
+        {org && canWrite && (
+          <Link
+            href="/empresa/traer"
+            onClick={onClose}
+            className="flex items-center gap-3 px-3 py-2 rounded-lg text-caption font-sans text-text hover:text-text-heading hover:bg-surface-muted transition-colors"
+          >
+            <FolderInput size={16} aria-hidden className="flex-shrink-0" />
+            Traer mi trabajo personal
           </Link>
         )}
 
